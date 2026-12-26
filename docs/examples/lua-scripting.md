@@ -282,10 +282,12 @@ return found
 | `edge_collection` | The edge collection to follow; `"document_relations"` by default |
 | `edge_collections` | Several, as a list of names or of `{ edge_collection = ..., direction = ... }`; a path may change between them at any document |
 | `direction` | `"outbound"` (default), `"inbound"` or `"any"` |
-| `max_depth`, `min_depth` | The number of steps, 3 and 1 by default, 10 at most |
+| `max_depth`, `min_depth` | The number of steps, 3 and 1 by default, 10 at most. With a `target_vertex` 100 and 1 by default, 100 at most |
 | `min_confidence` | Follow only edges with at least this confidence; an edge without one counts as 1 |
 | `path_decay` | What the score of a path is multiplied by for each step; 0.8 by default |
 | `unique_vertices` | `"path"` (default) returns a document for every path that leads to it, `"global"` once |
+| `target_vertex` | Return only the [shortest path](../reference/cgql.md#shortest-path-between-two-documents) to this document, or an empty list. Not with `unique_vertices` |
+| `prefer` | With a `target_vertex`: `"steps"` (default) for the path with the fewest edges, `"score"` for the one with the highest score |
 
 Every document within two steps, once, over two edge collections:
 
@@ -306,6 +308,22 @@ end
 table.sort(ids)
 return ids
 -- => ["documents/200", "documents/300", "people/ada"]
+```
+
+How two documents are connected:
+
+```lua
+-- params: {"start": "documents/300", "target": "people/ada"}
+local path = graph.traverse(params.start, {
+    edge_collections = { "document_relations", "authorship" },
+    direction = "any",
+    target_vertex = params.target
+})[1]
+if not path then return "not connected" end
+local ids = {}
+for i, vertex in ipairs(path.vertices) do ids[i] = vertex._id end
+return ids
+-- => ["documents/300", "documents/200", "documents/100", "people/ada"]
 ```
 
 ## Search

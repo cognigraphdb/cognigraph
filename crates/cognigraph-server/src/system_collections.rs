@@ -549,6 +549,9 @@ impl GraphBackend for GuardedBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         deny_system_vertex(start_vertex)?;
+        if let Some(target) = &opts.target {
+            deny_system_vertex(&target.vertex)?;
+        }
         for edges in &opts.edges {
             deny_system_collection(&edges.collection)?;
         }
@@ -762,6 +765,8 @@ impl GraphBackend for GuardedBackend {
 
 #[cfg(test)]
 mod access_path_tests;
+#[cfg(test)]
+mod path_target_tests;
 
 #[cfg(test)]
 mod tests {
@@ -951,6 +956,7 @@ mod tests {
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             }
         }
         assert_forbidden(backend.traverse("_users/admin", &opts("rels")).await);
@@ -1379,6 +1385,7 @@ mod tests {
                         min_confidence: None,
                         path_decay: 0.8,
                         unique_vertices: Default::default(),
+                        target: None,
                     },
                 )
                 .await,

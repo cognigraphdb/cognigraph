@@ -1,103 +1,85 @@
-//! What both engines need of a traversal source, and the walk of the
-//! in-memory one. Native walks its own edges, by the same rules and in the
-//! same order.
+//! The walk of the in-memory engine. Native walks its own edges, by the same
+//! rules and in the same order.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cognigraph_core::{Direction, EdgeSource, TraversalOpts, UniqueVertices};
+use cognigraph_core::{Direction, TraversalOpts, UniqueVertices};
 use serde_json::{Value, json};
 
-use super::limit::validation;
 use super::run::TraversalHit;
-use super::{BindVars, ExecutionError, InMemoryDataset};
-use crate::ast::{Direction as AstDirection, Expr};
-use crate::planner::PlanSource;
-use crate::traversal_options;
-
-/// The per-edge decay of a traversal's path score, the same in the backend
-/// and in-memory engines: a CGQL traversal has no option to change it.
-const PATH_DECAY: f64 = 0.8;
-
-/// How to walk the traversal `source`, everything but its start, with a
-/// minimum confidence taken from a `FILTER` when there is one.
-pub(super) fn opts(
-    source: &PlanSource,
-    filtered: Option<f64>,
-    bind_vars: &BindVars,
-) -> Result<TraversalOpts, ExecutionError> {
-    let PlanSource::Traversal {
-        min_depth,
-        max_depth,
-        edges,
-        options,
-        ..
-    } = source
-    else {
-        unreachable!("only a traversal has traversal options")
-    };
-    // Every bind variable is there by now; without one an option is refused.
-    let bound = |name: &str| Some(bind_vars.get(name).unwrap_or(&Value::Null));
-    let options = traversal_options::resolve(options, bound).map_err(validation)?;
-    let edges = edges.iter().map(|edges| {
-        let direction = match edges.direction {
-            AstDirection::Outbound => Direction::Outbound,
-            AstDirection::Inbound => Direction::Inbound,
-            AstDirection::Any => Direction::Any,
-        };
-        EdgeSource::new(&edges.collection, direction)
-    });
-    Ok(TraversalOpts {
-        max_depth: *max_depth,
-        min_depth: *min_depth,
-        edges: edges.collect(),
-        min_confidence: match (options.min_confidence, filtered) {
-            (Some(option), Some(filter)) => Some(option.max(filter)),
-            (option, filter) => option.or(filter),
-        },
-        path_decay: PATH_DECAY,
-        unique_vertices: options.unique_vertices,
-    })
-}
-
-/// Does this traversal start expression read the enclosing row? See
-/// [`crate::validation::reads_variable`].
-pub(super) fn is_correlated_start(start: &Expr) -> bool {
-    crate::validation::reads_variable(start)
-}
-
-/// An uncorrelated start, evaluated once, as the id it must be.
-pub(super) fn start_id(value: Value) -> Result<String, ExecutionError> {
-    match value {
-        Value::String(id) => Ok(id),
-        other => Err(ExecutionError::TraversalStartNotId(
-            match other {
-                Value::Number(_) => "a number",
-                Value::Bool(_) => "a boolean",
-                Value::Null => "null",
-                Value::Array(_) => "an array",
-                Value::Object(_) => "an object",
-                Value::String(_) => unreachable!("matched above"),
-            }
-            .to_string(),
-        )),
-    }
-}
+use super::{ExecutionError, InMemoryDataset, shortest};
 
 /// A path on its way through the graph.
-struct Walk {
-    current: String,
+pub(super) struct Walk {
+    pub current: String,
     vertices: Vec<Value>,
     edges: Vec<Value>,
     /// The product of the edges' confidences.
     confidence: f64,
 }
 
+/// One edge on from the end of a walk.
+pub(super) struct Step<'a> {
+    edge: &'a Value,
+    pub to: &'a str,
+    pub confidence: f64,
+}
+
+impl Walk {
+    pub fn from(dataset: &InMemoryDataset, start: &str) -> Self {
+        Self {
+            current: start.to_string(),
+            vertices: vec![vertex(dataset, start)],
+            edges: Vec::new(),
+            confidence: 1.0,
+        }
+    }
+
+    /// The edges to follow from here, in order, without the weak ones.
+    pub fn steps<'a>(&self, edges: &[Edges<'a>], opts: &TraversalOpts) -> Vec<Step<'a>> {
+        let steps = edges.iter().flat_map(|edges| steps(edges, &self.current));
+        let steps = steps.map(|(edge, to)| Step {
+            edge,
+            to,
+            confidence: edge_confidence(edge),
+        });
+        steps
+            .filter(|step| {
+                opts.min_confidence
+                    .is_none_or(|least| step.confidence >= least)
+            })
+            .collect()
+    }
+
+    pub fn then(&self, dataset: &InMemoryDataset, step: &Step) -> Self {
+        Self {
+            current: step.to.to_string(),
+            vertices: [&self.vertices[..], &[vertex(dataset, step.to)]].concat(),
+            edges: [&self.edges[..], std::slice::from_ref(step.edge)].concat(),
+            confidence: self.confidence * step.confidence,
+        }
+    }
+}
+
 /// The rows of an edge collection in `_key` order, and the direction they are
 /// followed in.
-type Edges<'a> = (Vec<&'a Value>, Direction);
+pub(super) type Edges<'a> = (Vec<&'a Value>, Direction);
 
-/// Breadth-first walk over in-memory edge collections.
+/// The edge collections that `opts` name, in their order.
+pub(super) fn edges<'a>(
+    dataset: &'a InMemoryDataset,
+    opts: &TraversalOpts,
+) -> Result<Vec<Edges<'a>>, ExecutionError> {
+    let edges = opts.edges.iter().map(|edges| {
+        let mut rows: Vec<&Value> = dataset.collection(&edges.collection)?.iter().collect();
+        rows.sort_by_key(|edge| edge.get("_key").and_then(Value::as_str));
+        Ok((rows, edges.direction))
+    });
+    edges.collect()
+}
+
+/// The paths of a traversal over in-memory edge collections.
 ///
 /// Shared by the materialized (uncorrelated) path and the per-row resolution a
 /// correlated traversal needs, so both agree on depth, cycle and path
@@ -109,19 +91,21 @@ pub(super) fn hits(
     start: &str,
     opts: &TraversalOpts,
 ) -> Result<Vec<TraversalHit>, ExecutionError> {
-    let edges = opts.edges.iter().map(|edges| {
-        let mut rows: Vec<&Value> = dataset.collection(&edges.collection)?.iter().collect();
-        rows.sort_by_key(|edge| edge.get("_key").and_then(Value::as_str));
-        Ok((rows, edges.direction))
-    });
-    let edges = edges.collect::<Result<Vec<Edges>, ExecutionError>>()?;
+    match &opts.target {
+        Some(target) => shortest::path(dataset, start, target, opts),
+        None => walk(dataset, start, opts),
+    }
+}
+
+/// Breadth-first walk, whatever its target.
+pub(super) fn walk(
+    dataset: &InMemoryDataset,
+    start: &str,
+    opts: &TraversalOpts,
+) -> Result<Vec<TraversalHit>, ExecutionError> {
+    let edges = edges(dataset, opts)?;
     let mut found = Vec::new();
-    let mut level = vec![Walk {
-        current: start.to_string(),
-        vertices: vec![vertex(dataset, start)],
-        edges: Vec::new(),
-        confidence: 1.0,
-    }];
+    let mut level = vec![Walk::from(dataset, start)];
     let global = opts.unique_vertices == UniqueVertices::Global;
     // Each vertex met, with its depth and its place in that level.
     let mut reached = HashMap::from([(start.to_string(), (0, 0))]);
@@ -134,36 +118,25 @@ pub(super) fn hits(
         }
         let mut next: Vec<Walk> = Vec::new();
         for walk in &level {
-            let steps = edges.iter().flat_map(|edges| steps(edges, &walk.current));
-            for (edge, to) in steps {
-                let own = edge_confidence(edge);
-                if opts.min_confidence.is_some_and(|least| own < least) {
-                    continue;
-                }
-                let confidence = walk.confidence * own;
-                let step = || Walk {
-                    current: to.to_string(),
-                    vertices: [&walk.vertices[..], &[vertex(dataset, to)]].concat(),
-                    edges: [&walk.edges[..], std::slice::from_ref(edge)].concat(),
-                    confidence,
-                };
+            for step in walk.steps(&edges, opts) {
                 if global {
-                    match reached.entry(to.to_string()) {
+                    match reached.entry(step.to.to_string()) {
                         Entry::Vacant(entry) => {
                             entry.insert((depth + 1, next.len()));
                         }
                         Entry::Occupied(entry) => {
                             let (at, place) = *entry.get();
+                            let confidence = walk.confidence * step.confidence;
                             if at == depth + 1 && confidence > next[place].confidence {
-                                next[place] = step();
+                                next[place] = walk.then(dataset, &step);
                             }
                             continue;
                         }
                     }
-                } else if on_path(walk, to) {
+                } else if on_path(walk, step.to) {
                     continue;
                 }
-                next.push(step());
+                next.push(walk.then(dataset, &step));
             }
         }
         level = next;
@@ -171,7 +144,7 @@ pub(super) fn hits(
     Ok(found)
 }
 
-fn hit(walk: &Walk, path_decay: f64) -> TraversalHit {
+pub(super) fn hit(walk: &Walk, path_decay: f64) -> TraversalHit {
     let path = json!({
         "vertices": walk.vertices,
         "edges": walk.edges,

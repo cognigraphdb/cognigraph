@@ -351,6 +351,7 @@ async fn paged_mode_conformance_and_lifecycle() {
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             },
         )
         .await

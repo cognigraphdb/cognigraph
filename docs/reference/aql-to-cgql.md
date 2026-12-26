@@ -38,7 +38,8 @@ directory into a new Native store.
    query returns its full result set. Bound it with `LIMIT` and the
    server-side row/time budgets.
 9. **No named graphs and no `PRUNE`.** Traversals name their edge collections and
-   a depth range, and take two `OPTIONS`: `uniqueVertices` and `minConfidence`.
+   a depth range, and take `uniqueVertices` and `minConfidence` as `OPTIONS`; with a
+   target `prefer` takes the place of `uniqueVertices`.
 10. **Mutations are gated.** `POST /api/query` must have
     `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the
     `documents:write` scope. Read-only `POST /api/search/query` never mutates.
@@ -151,7 +152,9 @@ directory into a new Native store.
 | `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed. CGQL does not, because going round a cycle reaches nothing new and only adds rows; see [paths and cycles](cgql.md#paths-and-cycles) for a query that finds cycles |
 | `OPTIONS { edgeCollections: ["edges2"] }` | none | Refused; list only the collections to follow |
 | Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
-| `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |
+| `FOR v, e IN OUTBOUND SHORTEST_PATH @a TO @b edges` | `FOR v, e, p IN 0..100 OUTBOUND @a TO @b edges` | Rewrite: AQL gives a row for each vertex, CGQL [one row with the whole path](cgql.md#shortest-path-between-two-documents) in `p.vertices` and `p.edges`. A path of more than 100 edges is not found |
+| `SHORTEST_PATH … OPTIONS { weightAttribute: "w" }` | `OPTIONS { prefer: "score" }` | Differs: AQL adds up a weight, CGQL multiplies the `confidence` of the edges. No other field can be the weight |
+| `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | One path for each pair. A bounded traversal with `FILTER v._id == @b` lists every path to it |
 | `p.vertices`, `p.edges` | path object with vertices and edges | Supported |
 | Edge attributes `e.confidence` | same; Native traversals also carry a path score | Supported |
 
@@ -290,7 +293,7 @@ measured faster than the correlated traversal at collection scale (see the
 
 - Cursor streaming and `batchSize`
 - `@@collection` bind variables
-- Named graphs, `PRUNE` on anything but confidence, shortest-path functions
+- Named graphs, `PRUNE` on anything but confidence
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions (a Lua script has
   [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction))

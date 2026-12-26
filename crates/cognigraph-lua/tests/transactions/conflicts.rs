@@ -104,6 +104,21 @@ async fn every_kind_of_read_counts() {
             r#"[{"op":"delete","collection":"links","key":"a-b"}]"#,
         ),
         (
+            "a shorter path to a target",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/c" })"#,
+            r#"[{"op":"insert","collection":"links","doc":{"_from":"v/a","_to":"v/c"}}]"#,
+        ),
+        (
+            "a path to a target where there was none",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/new" })"#,
+            r#"[{"op":"insert","collection":"links","doc":{"_from":"v/b","_to":"v/new"}}]"#,
+        ),
+        (
+            "the target of a path",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/b" })"#,
+            r#"[{"op":"update","collection":"v","key":"b","merge":{"n":2}}]"#,
+        ),
+        (
             "the edge that is there",
             r#"graph.upsert_edge("v/a", "v/b", "related_to", {}, { edge_collection = "links" })"#,
             r#"[{"op":"delete","collection":"links","key":"a-b"}]"#,

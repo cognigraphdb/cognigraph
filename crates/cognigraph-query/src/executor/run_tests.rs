@@ -12,7 +12,8 @@ use super::{
     ExpandOpts, Materialized, RunCx, SiteRows, TraversalHit, TraversalSource, binding_weight,
     expand_for, hits_weight, weight,
 };
-use crate::ast::Expr;
+use crate::ast::{Ends, Expr};
+use crate::executor::traversal_ends::{EndIds, Route};
 use crate::executor::{Binding, Deadline, Env, ExecutionBudget};
 use crate::planner::PlanSource;
 
@@ -176,7 +177,10 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
         path_var: "p".into(),
         min_depth: 1,
         max_depth: 1,
-        start: Expr::String("hubs/h".into()),
+        ends: Ends {
+            start: Expr::String("hubs/h".into()),
+            target: None,
+        },
         edges: vec![outbound("links")],
         options: Vec::new(),
     };
@@ -259,8 +263,8 @@ impl TraversalSource for Hits {
     fn get(
         &self,
         _site: usize,
-        _start: &str,
-        _opts: &cognigraph_core::TraversalOpts,
+        _ends: &EndIds,
+        _route: &Route,
     ) -> Result<Option<Arc<Vec<TraversalHit>>>, crate::ExecutionError> {
         Ok(Some(Arc::clone(&self.kept)))
     }
@@ -282,36 +286,30 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
     let bind_vars = HashMap::new();
     let cx = RunCx::new(&bind_vars, Deadline::none(), &ExecutionBudget::default())
         .with_traversals(source);
-    let opts = cognigraph_core::TraversalOpts {
-        max_depth: 1,
+    let traversal = PlanSource::Traversal {
+        edge_var: "e".into(),
+        path_var: "p".into(),
         min_depth: 1,
-        edges: vec![cognigraph_core::EdgeSource::new(
-            "edges",
-            cognigraph_core::Direction::Outbound,
-        )],
-        min_confidence: None,
-        path_decay: 1.0,
-        unique_vertices: Default::default(),
+        max_depth: 1,
+        ends: Ends {
+            start: Expr::Identifier(vec!["a".into(), "k".into()]),
+            target: None,
+        },
+        edges: vec![outbound("edges")],
+        options: Vec::new(),
     };
+    let route = Route::new(&traversal, None, &bind_vars).unwrap();
     let mut materialized: Materialized = HashMap::from([(
         0,
         SiteRows::CorrelatedTraversal {
-            opts,
+            route,
             bind_edge: true,
             bind_path: false,
         },
     )]);
     let rows = expand_for(
         "b",
-        &PlanSource::Traversal {
-            edge_var: "e".into(),
-            path_var: "p".into(),
-            min_depth: 1,
-            max_depth: 1,
-            start: Expr::Identifier(vec!["a".into(), "k".into()]),
-            edges: vec![outbound("edges")],
-            options: Vec::new(),
-        },
+        &traversal,
         0,
         outer_rows(&[json!("v/1"), json!("v/2")]),
         &mut materialized,

@@ -173,6 +173,7 @@ pub(super) async fn graph_augmented_search(
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
         unique_vertices: Default::default(),
+        target: None,
     };
     // The seed scan, the seed lookups and one traversal per seed run
     // together on the blocking pool.

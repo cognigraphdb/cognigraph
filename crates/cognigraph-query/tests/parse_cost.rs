@@ -58,6 +58,8 @@ const OPENINGS: &[&str] = &[
     "(FOR x IN ",
     "(FOR x IN VECTOR_SEARCH(c, ",
     "(FOR v IN 1..2 ANY ",
+    "(FOR v IN 1..2 ANY @a TO ",
+    "(FOR v IN 1..2 ANY to TO ",
     "(FOR x IN c FILTER ",
     "(FOR x IN c SORT ",
     "(FOR x IN c COLLECT a = ",
@@ -95,6 +97,9 @@ fn a_well_formed_nest_parses_at_once() {
         ("NOT (", "true", ")"),
         ("(LET x = ", "1", " RETURN x)"),
         ("(FOR x IN ", "[1]", " RETURN x)"),
+        ("(FOR v IN 1..2 ANY ", "@a", " TO @b to RETURN v)"),
+        ("(FOR v IN 1..2 ANY @a TO ", "@b", " to RETURN v)"),
+        ("(FOR v IN 1..2 ANY to TO ", "to", " to RETURN v)"),
         ("true ? 1 : (", "1", ")"),
         ("1 NOT IN (", "[1]", ")"),
     ] {

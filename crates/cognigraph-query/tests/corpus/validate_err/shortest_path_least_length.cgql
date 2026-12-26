@@ -1,0 +1,1 @@
+FOR v IN 2..5 OUTBOUND "n/a" TO "n/b" links RETURN v

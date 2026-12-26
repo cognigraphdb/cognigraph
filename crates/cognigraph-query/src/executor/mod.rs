@@ -20,9 +20,11 @@ mod pipeline;
 mod pushdown;
 mod resolve;
 mod run;
+mod shortest;
 mod text_source;
 mod top_k;
 mod traversal;
+mod traversal_ends;
 mod vector_source;
 
 use std::collections::HashMap;
@@ -43,6 +45,7 @@ use materialize::materialize_memory;
 pub use memory::{own_weight, weight as value_weight};
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
+use traversal_ends::{EndIds, Route};
 
 /// Execute under EXPLAIN ANALYZE (backend): run fully instrumented and
 /// return the statistics report instead of the rows.
@@ -195,6 +198,10 @@ pub enum ExecutionError {
     /// to something other than an id string; the payload names what it got.
     #[error("traversal start must be a document id string, got {0}")]
     TraversalStartNotId(String),
+
+    /// The same for the target of a traversal.
+    #[error("traversal target must be a document id string, got {0}")]
+    TraversalTargetNotId(String),
 
     #[error("expected numeric value")]
     ExpectedNumber,
@@ -663,12 +670,13 @@ impl run::TraversalSource for InMemoryDataset {
     fn get(
         &self,
         _site: usize,
-        start: &str,
-        opts: &cognigraph_core::TraversalOpts,
+        ends: &EndIds,
+        route: &Route,
     ) -> Result<Option<std::sync::Arc<Vec<run::TraversalHit>>>, ExecutionError> {
         // The whole dataset is in hand, so a correlated traversal is answered
         // on the spot — no miss, and no second round.
-        traversal::hits(self, start, opts).map(|hits| Some(std::sync::Arc::new(hits)))
+        traversal::hits(self, &ends.start, &route.between(ends))
+            .map(|hits| Some(std::sync::Arc::new(hits)))
     }
 }
 

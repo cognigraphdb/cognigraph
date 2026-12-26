@@ -43,6 +43,7 @@ const keywords = new Set([
   "RETURN",
   "SORT",
   "TEXT_SEARCH",
+  "TO",
   "UPDATE",
   "UPSERT",
   "VECTOR_SEARCH",

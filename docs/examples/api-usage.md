@@ -369,6 +369,15 @@ curl -X POST http://localhost:3000/api/graph/traverse \
     "edge_collections": ["knows", {"edge_collection": "works_at", "direction": "any"}],
     "unique_vertices": "global"
   }'
+
+# How two vertices are connected: the one shortest path, or no result
+curl -X POST http://localhost:3000/api/graph/traverse \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "start_vertex": "people/ana",
+    "target_vertex": "people/zoe",
+    "edge_collections": ["knows", {"edge_collection": "works_at", "direction": "any"}]
+  }'
 ```
 
 ---

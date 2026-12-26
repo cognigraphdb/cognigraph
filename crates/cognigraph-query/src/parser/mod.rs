@@ -163,7 +163,11 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
                     hoist_expr(query, counter, &mut hoisted)?;
                     hoist_expr(fields, counter, &mut hoisted)?;
                 }
-                ForClause::Traversal { start, .. } => hoist_expr(start, counter, &mut hoisted)?,
+                ForClause::Traversal { ends, .. } => {
+                    for end in ends.exprs_mut() {
+                        hoist_expr(end, counter, &mut hoisted)?;
+                    }
+                }
                 ForClause::Collection { .. } => {}
             },
             BodyClause::Collect(collect) => {
@@ -394,8 +398,9 @@ fn collect_bind_vars_for(for_clause: &ForClause, vars: &mut BTreeSet<String>) {
             collect_bind_vars_expr(fields, vars);
             collect_bind_vars_options(options, vars);
         }
-        ForClause::Traversal { start, options, .. } => {
-            collect_bind_vars_expr(start, vars);
+        ForClause::Traversal { ends, options, .. } => {
+            ends.exprs()
+                .for_each(|end| collect_bind_vars_expr(end, vars));
             collect_bind_vars_options(options, vars);
         }
     }

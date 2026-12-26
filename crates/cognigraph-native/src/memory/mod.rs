@@ -60,6 +60,10 @@ mod secondary_lookup_tests;
 #[cfg(test)]
 mod shape_tests;
 mod shared_holders;
+mod shortest;
+mod shortest_sides;
+#[cfg(test)]
+mod shortest_tests;
 #[cfg(test)]
 mod sidecar_validity_tests;
 #[cfg(test)]

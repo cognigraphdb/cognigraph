@@ -17,6 +17,7 @@ use super::eval::eval_expr;
 use super::join_index::JoinIndex;
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_projection, apply_sort_limit, collect_rows};
+use super::traversal_ends::{EndIds, Route};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
@@ -47,7 +48,7 @@ pub(super) enum SiteRows {
     /// Search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
     Envs(Vec<Env>),
-    /// A traversal whose start depends on the enclosing row (D2), so it cannot
+    /// A traversal with an end that depends on the enclosing row (D2), so it cannot
     /// be materialized before the run. The site carries only its parameters;
     /// the rows are resolved per outer row against a `TraversalSource`.
     ///
@@ -55,7 +56,7 @@ pub(super) enum SiteRows {
     /// path value is a whole serialized path per hit, so not building one that
     /// nothing can read is worth the flag.
     CorrelatedTraversal {
-        opts: cognigraph_core::TraversalOpts,
+        route: Route,
         bind_edge: bool,
         bind_path: bool,
     },
@@ -88,7 +89,7 @@ pub(super) fn hits_weight(hits: &[TraversalHit], bind_edge: bool, bind_path: boo
         .fold(0u64, |total, value| total.saturating_add(weight(value)))
 }
 
-/// Resolves a correlated traversal for one start vertex.
+/// Resolves a correlated traversal for the ends it has in one row.
 ///
 /// The in-memory engine answers immediately (it holds the whole dataset). The
 /// backend engine cannot — `traverse` is async and row evaluation is not — so it
@@ -98,10 +99,10 @@ pub(super) trait TraversalSource: Send + Sync {
     fn get(
         &self,
         site: usize,
-        start: &str,
-        opts: &cognigraph_core::TraversalOpts,
+        ends: &EndIds,
+        route: &Route,
     ) -> Result<Option<Arc<Vec<TraversalHit>>>, ExecutionError>;
-    fn miss(&self, _site: usize, _start: &str) {}
+    fn miss(&self, _site: usize, _ends: &EndIds) {}
     /// Whether the source keeps what it returns and has counted it against
     /// the memory budget. Rows are then charged for their bindings only.
     fn counts_hits(&self) -> bool {
@@ -1102,7 +1103,7 @@ fn expand_for(
         PlanSource::Traversal {
             edge_var,
             path_var,
-            start,
+            ends,
             ..
         } if matches!(
             materialized.get(&this_site),
@@ -1110,7 +1111,7 @@ fn expand_for(
         ) =>
         {
             let Some(SiteRows::CorrelatedTraversal {
-                opts,
+                route,
                 bind_edge,
                 bind_path,
             }) = materialized.get(&this_site)
@@ -1137,18 +1138,11 @@ fn expand_for(
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
-                // A start that is not an identifier string yields nothing for
-                // this row, rather than failing the query: on a real graph an
-                // edge endpoint can be absent, and one bad row should not take
-                // the whole result with it.
-                let Some(start_id) = eval_expr(start, env, &cx.eval())?
-                    .as_str()
-                    .map(str::to_string)
-                else {
+                let Some(ids) = EndIds::of_row(ends, env, &cx.eval())? else {
                     continue;
                 };
-                let Some(hits) = source.get(this_site, &start_id, opts)? else {
-                    source.miss(this_site, &start_id);
+                let Some(hits) = source.get(this_site, &ids, route)? else {
+                    source.miss(this_site, &ids);
                     continue;
                 };
                 cx.charge(hits.len())?;

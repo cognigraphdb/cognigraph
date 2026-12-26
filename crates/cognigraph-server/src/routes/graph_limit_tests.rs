@@ -12,12 +12,14 @@ fn request(max_depth: u32) -> TraverseRequest {
         start_vertex: "v/n0".into(),
         edge_collection: Some("links".into()),
         edge_collections: None,
-        max_depth,
+        max_depth: Some(max_depth),
         min_depth: 1,
         direction: Direction::Any,
         min_confidence: None,
         path_decay: 1.0,
-        unique_vertices: UniqueVertices::Path,
+        unique_vertices: None,
+        target_vertex: None,
+        prefer: None,
     }
 }
 

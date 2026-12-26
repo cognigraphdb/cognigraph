@@ -1,4 +1,4 @@
-//! Traversal over a paged store: the shared walk over the indexes, the edges
+//! Traversal over a paged store: the shared search over the indexes, the edges
 //! and the vertices of one moment.
 
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::NativeBackend;
 use super::adjacency::AdjacencyIndex;
 use super::paged_read::PagedRead;
-use super::traversal::{EdgeId, TraversalSource, walk};
+use super::traversal::{EdgeId, TraversalSource, paths};
 
 impl NativeBackend {
     pub(super) fn traverse_paged(
@@ -29,7 +29,7 @@ impl NativeBackend {
             indexes,
             edges,
         };
-        walk(&source, start_vertex, opts)
+        paths(&source, start_vertex, opts)
     }
 }
 

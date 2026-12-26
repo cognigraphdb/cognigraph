@@ -53,7 +53,7 @@ const MAIN: &str = include_str!("main.rs");
 // Routers merged at the root, outside `/api`, like the routes main.rs
 // registers itself.
 const ROOT_MODULES: &[(&str, &str)] = &[("metrics", include_str!("routes/metrics.rs"))];
-const SPEC: &str = crate::edition::OPENAPI;
+pub(crate) const SPEC: &str = crate::edition::OPENAPI;
 #[path = "edition_paths.rs"]
 mod edition_paths;
 

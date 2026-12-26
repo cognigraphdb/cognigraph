@@ -70,13 +70,30 @@ pub enum ValidationError {
     #[error("traversal maximum depth {depth} exceeds configured maximum {max}")]
     TraversalDepthTooLarge { depth: u32, max: u32 },
 
-    #[error("unknown traversal option `{0}`; the options are `minConfidence` and `uniqueVertices`")]
+    #[error(
+        "unknown traversal option `{0}`; the options are `minConfidence`, `uniqueVertices` and, with `TO`, `prefer`"
+    )]
     UnknownTraversalOption(String),
 
     /// Raised for literals when the query is checked, and for bound values
     /// before the traversal starts.
     #[error("traversal option `{name}` takes {takes} or a bind variable")]
     InvalidTraversalOption { name: String, takes: &'static str },
+
+    #[error(
+        "traversal option `prefer` needs a target: it says which of the paths to it is returned. Write `TO target` after the start"
+    )]
+    PreferWithoutTarget,
+
+    #[error(
+        "traversal option `uniqueVertices` does not go with `TO`: there is one path to the target"
+    )]
+    UniqueVerticesWithTarget,
+
+    #[error(
+        "a traversal with a target starts its range at 0 or 1, got `{min}..{max}`: the shortest path has no least length"
+    )]
+    ShortestPathRange { min: u32, max: u32 },
 
     #[error(
         "{name} takes {expected} arguments, got {got}; it is written `{form}`, with `OPTIONS {{ … }}` after it"
@@ -137,6 +154,9 @@ pub enum ValidationError {
     #[error("correlated traversal starts are not supported in mutation queries")]
     CorrelatedTraversalInMutation,
 
+    #[error("a traversal target that reads a variable is not supported in mutation queries")]
+    CorrelatedTargetInMutation,
+
     /// A start that reads no variable is evaluated once, before any document
     /// is read, so a `DOCUMENT()` call in it could never resolve.
     #[error(
@@ -144,10 +164,20 @@ pub enum ValidationError {
     )]
     DocumentInUncorrelatedTraversalStart,
 
+    /// As for a start without a target. One end that reads a variable is
+    /// enough for both to be evaluated for each row.
+    #[error(
+        "DOCUMENT() is not supported in the start or the target of a traversal when neither reads a variable: pass the ids, or bind the document with LET and use that variable"
+    )]
+    DocumentInUncorrelatedTraversalEnds,
+
     /// A literal traversal start that is not a string; the payload names what
     /// it is.
     #[error("traversal start must be a document id string, got {0}")]
     TraversalStartNotId(String),
+
+    #[error("traversal target must be a document id string, got {0}")]
+    TraversalTargetNotId(String),
 
     #[error("invalid COLLATE locale `{0}`")]
     InvalidCollation(String),
@@ -247,7 +277,11 @@ pub fn validate_query_with_options(
     if query.mutation.is_some() {
         // A mutation refuses DOCUMENT() wherever it appears, so that is the
         // rule to name, not the narrower one about traversal starts.
-        if body == Err(ValidationError::DocumentInUncorrelatedTraversalStart) {
+        if let Err(
+            ValidationError::DocumentInUncorrelatedTraversalStart
+            | ValidationError::DocumentInUncorrelatedTraversalEnds,
+        ) = body
+        {
             return Err(ValidationError::DocumentInMutation);
         }
         body?;
@@ -440,29 +474,43 @@ fn validate_for_clause(
             vertex_var,
             edge_var,
             path_var,
+            min_depth,
             max_depth,
-            start,
+            ends,
             edges,
             options: traversal_options,
-            ..
         } => {
-            if *max_depth > options.max_traversal_depth {
+            // A search for one path follows edges and not paths, so it may
+            // look further.
+            let max = match ends.target {
+                Some(_) => cognigraph_core::MAX_SHORTEST_PATH_DEPTH,
+                None => options.max_traversal_depth,
+            };
+            if *max_depth > max {
                 return Err(ValidationError::TraversalDepthTooLarge {
                     depth: *max_depth,
-                    max: options.max_traversal_depth,
+                    max,
                 });
             }
-            // Since D2 the start is an ordinary expression, validated against
-            // the variables bound above it — so it may read the enclosing row.
-            // Its own variables are inserted after, so it cannot name itself.
-            validate_expr(start, scope)?;
-            validate_traversal_start(start)?;
+            if ends.target.is_some() && *min_depth > 1 {
+                return Err(ValidationError::ShortestPathRange {
+                    min: *min_depth,
+                    max: *max_depth,
+                });
+            }
+            // Both ends are ordinary expressions, validated against the
+            // variables bound above them, so they may read the enclosing row.
+            // Its own variables are inserted after, so neither can name them.
+            for end in ends.exprs() {
+                validate_expr(end, scope)?;
+            }
+            validate_ends(ends)?;
             let mut listed = BTreeSet::new();
             if let Some(twice) = edges.iter().find(|one| !listed.insert(&one.collection)) {
                 let twice = twice.collection.clone();
                 return Err(ValidationError::DuplicateEdgeCollection(twice));
             }
-            crate::traversal_options::validate(traversal_options)?;
+            crate::traversal_options::validate(traversal_options, ends.target.is_some())?;
             scope.bind(vertex_var)?;
             scope.bind(edge_var)?;
             scope.bind(path_var)?;
@@ -507,33 +555,47 @@ fn is_numeric_literal_expr(expr: &Expr) -> bool {
         )
 }
 
-/// Reject a start vertex that cannot be an identifier no matter what the data
-/// says. Anything that could evaluate to a string — a variable, a field, a bind
-/// variable, a call — is left to the run; a numeric or boolean literal is a
+/// Reject a start or a target that cannot be an identifier no matter what the
+/// data says. Anything that could evaluate to a string — a variable, a field, a
+/// bind variable, a call — is left to the run; a numeric or boolean literal is a
 /// mistake the query author can be told about now rather than at runtime. So is
-/// `DOCUMENT()` in a start that reads no variable: such a start is evaluated
-/// once before the run, when no document has been read.
-fn validate_traversal_start(expr: &Expr) -> Result<(), ValidationError> {
-    let got = match expr {
+/// `DOCUMENT()` when neither reads a variable: they are evaluated once before
+/// the run, when no document has been read.
+fn validate_ends(ends: &Ends) -> Result<(), ValidationError> {
+    if let Some(got) = never_an_id(&ends.start) {
+        return Err(ValidationError::TraversalStartNotId(got.to_string()));
+    }
+    if let Some(got) = ends.target.as_ref().and_then(never_an_id) {
+        return Err(ValidationError::TraversalTargetNotId(got.to_string()));
+    }
+    if ends.exprs().any(calls_document) && !ends.exprs().any(reads_variable) {
+        return Err(match ends.target {
+            Some(_) => ValidationError::DocumentInUncorrelatedTraversalEnds,
+            None => ValidationError::DocumentInUncorrelatedTraversalStart,
+        });
+    }
+    Ok(())
+}
+
+/// What a literal is that is no string.
+fn never_an_id(expr: &Expr) -> Option<&'static str> {
+    Some(match expr {
         Expr::Number(_) => "a number",
         Expr::Unary { expr, .. } if matches!(expr.as_ref(), Expr::Number(_)) => "a number",
         Expr::Bool(_) => "a boolean",
         Expr::Null => "null",
         Expr::Array(_) => "an array",
         Expr::Object(_) => "an object",
-        _ => {
-            if !reads_variable(expr)
-                && any_expr(
-                    expr,
-                    &|node| matches!(node, Expr::FunctionCall { name, .. } if name.eq_ignore_ascii_case("DOCUMENT")),
-                )
-            {
-                return Err(ValidationError::DocumentInUncorrelatedTraversalStart);
-            }
-            return Ok(());
-        }
-    };
-    Err(ValidationError::TraversalStartNotId(got.to_string()))
+        _ => return None,
+    })
+}
+
+/// Does this expression call `DOCUMENT()`?
+pub(crate) fn calls_document(expr: &Expr) -> bool {
+    any_expr(
+        expr,
+        &|node| matches!(node, Expr::FunctionCall { name, .. } if name.eq_ignore_ascii_case("DOCUMENT")),
+    )
 }
 
 /// Does this expression read a variable bound above it?

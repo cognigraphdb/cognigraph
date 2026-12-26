@@ -277,6 +277,12 @@ repeats its prefix, so large vertices, such as ones with embeddings, reach that
 limit with far fewer paths. Both budgets also apply to traversals in CGQL and to
 Lua `graph.traverse`.
 
+With a `target_vertex` the traversal looks for one path. `max_depth` may then be
+100, and in place of the 10,000 paths the search may look at 250,000 edges, and
+[what counts toward them](cgql.md#shortest-path-between-two-documents) is the same as in
+CGQL. One that needs more stops with HTTP 400; an empty `results` means that there is no
+path within `max_depth`.
+
 The graph-augmented route spends one such budget for the whole request: the
 paths and document bytes of every seed's traversal are added up, and once a
 seed's paths do not fit, that seed and every later one are not expanded.
@@ -312,14 +318,19 @@ appears; no other edge repeats or is skipped.
 | `edge_collection` | The one edge collection to follow | `document_relations` |
 | `edge_collections` | Several, in place of `edge_collection`: a list of names, or of `{ "edge_collection", "direction" }` for one with a direction of its own. A path may [change from one to another](cgql.md#several-edge-collections) at any vertex | |
 | `direction` | `outbound`, `inbound` or `any` | `outbound` |
-| `max_depth`, `min_depth` | Steps of the longest and of the shortest path returned | 3 and 1 |
+| `max_depth`, `min_depth` | Steps of the longest and of the shortest path returned | 3 and 1; with a `target_vertex` 100 and 1 |
 | `min_confidence` | Edges below it are not followed | every edge is |
 | `path_decay` | Factor on the score of a path for each step | 0.8 |
 | `unique_vertices` | `path` for every path, `global` for each vertex once, by [its best path](cgql.md#traversal-options) | `path` |
+| `target_vertex` | `_id` of a vertex: only the [shortest path](cgql.md#shortest-path-between-two-documents) to it is returned | every path is |
+| `prefer` | Which path to `target_vertex` is the shortest: `steps` for the fewest edges, `score` for the highest score | `steps` |
 
 The limits hold for the traversal as a whole, not for each collection. Both
 `edge_collection` and `edge_collections`, an empty list, or a collection named
 twice, or a `min_depth` above `max_depth` is refused with 400, and a collection that does not exist with 404.
+With a `target_vertex`, `min_depth` is 0 or 1, `unique_vertices` is refused, and
+`prefer: "score"` needs a `path_decay` between 0 and 1. `prefer` without a
+`target_vertex` is refused too.
 `global` is also the way out when a dense graph has too many paths.
 
 Generic edges cannot use a managed collection or point into a managed vertex
@@ -714,7 +725,7 @@ error:
 | The script does not parse | 400 | `lua_syntax_error` |
 | The script raised an error, indexed `nil`, called a binding without an argument it needs, with one of another type or with one too many, or returned, wrote or bound a value with no JSON form, such as a function, a list with a gap or NaN ([the rules](../architecture/lua.md#tables-and-null)), or returned more than one value | 422 | `lua_script_error` |
 | The instruction limit, the time budget, the memory ceiling or the limit on nested library calls stopped the script | 422 | `lua_limit_exceeded` |
-| A binding was given an option it does not have, or one with a value it cannot have: an unknown direction, a `max_depth` above 10, a `limit` above 1,000 | 400 | `validation_error` |
+| A binding was given an option it does not have, or one with a value it cannot have: an unknown direction, a `max_depth` above 10 (100 with a `target_vertex`), a `limit` above 1,000 | 400 | `validation_error` |
 | The store refused a binding's call, such as `graph.similarity` with a vector of another dimension or `graph.update_document` on a document that does not exist | as on the matching HTTP route (400, 404, 409) | as on that route |
 | `graph.query()` failed | as on the CGQL routes (400, 403, 404, 409, 422 with `query_budget_exceeded`) | as on those routes |
 | `graph.transaction()` gave up, because other clients changed what it reads in each of 1,000 attempts | 409 | `document_conflict` |

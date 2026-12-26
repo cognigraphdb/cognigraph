@@ -467,6 +467,18 @@ the walk keeps one path to it: the first one found, replaced by another of the
 same length whose confidences multiply to more. That is settled from the index,
 so only the edges of kept paths are read as evidence.
 
+A traversal with a target is a search on the same index. For the fewest edges
+it walks whole levels from both ends, always from the end with fewer edges to
+look at, until the two meet. The edges between the levels are kept on the way,
+and those on a shortest path are followed once more in the order of an ordinary
+walk, which chooses between paths of the same length. For the best score it finds that
+path first: without one there is no path at all, and nothing worth less has to be
+followed. Then it walks level by level from the start and follows a vertex again
+only when more edges reach it with a better score. Edges and vertices are read for
+the path that was found and for nothing else. A search counts the edges it is about
+to look at and the lists of edges it looks up, one for each vertex, collection and
+direction, and stops at 250,000: in resident mode a write waits until it is done.
+
 A traversal shows one state of the store: its indexes, its edges and its
 vertices are of one moment, so a batch is seen whole or not at all, also when it
 changes several collections. The two storage modes get there differently:

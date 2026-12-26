@@ -169,12 +169,12 @@ impl Query {
                     vertex_var,
                     edge_var,
                     path_var,
-                    start,
+                    ends,
                     edges,
                     ..
                 }) => {
                     out.extend(edges.iter().map(|edges| edges.collection.clone()));
-                    walk_expr(start, scope, out);
+                    ends.exprs().for_each(|end| walk_expr(end, scope, out));
                     scope.insert(vertex_var.clone());
                     scope.insert(edge_var.clone());
                     scope.insert(path_var.clone());
@@ -286,7 +286,8 @@ pub enum ForClause {
         path_var: String,
         min_depth: u32,
         max_depth: u32,
-        start: Expr,
+        #[serde(flatten)]
+        ends: Ends,
         /// The edge collections to follow, in this order.
         edges: Vec<EdgeSource>,
         /// `OPTIONS { … }`, empty without one.
@@ -303,6 +304,26 @@ impl ForClause {
             Self::TextSearch { .. } => Some(TEXT_SEARCH),
             Self::Collection { .. } | Self::Expression { .. } | Self::Traversal { .. } => None,
         }
+    }
+}
+
+/// The start of a traversal and, after `TO`, its target. They are one value, so
+/// that whatever reads the one has to deal with the other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ends {
+    pub start: Expr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Expr>,
+}
+
+impl Ends {
+    /// The start, and the target when there is one.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        std::iter::once(&self.start).chain(&self.target)
+    }
+
+    pub(crate) fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        std::iter::once(&mut self.start).chain(&mut self.target)
     }
 }
 

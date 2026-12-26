@@ -1,7 +1,9 @@
 //! Edges and paths.
 
 use cognigraph_core::{
-    EdgeSource, MAX_TRAVERSAL_DEPTH, NamedEdges, TraversalOpts, UniqueVertices, named_edge_sources,
+    EdgeSource, MAX_SHORTEST_PATH_DEPTH, MAX_TRAVERSAL_DEPTH, NamedEdges, PreferredPath,
+    TraversalOpts, UniqueVertices, check_traversal_opts, default_traversal_depth,
+    named_edge_sources, path_target,
 };
 use mlua::prelude::*;
 
@@ -36,7 +38,8 @@ pub(super) fn neighbors(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaVa
     answer(call, &values::json(&page.edges)?)
 }
 
-/// `graph.traverse(vertex, options)`: the paths from a vertex.
+/// `graph.traverse(vertex, options)`: the paths from a vertex, or with a
+/// `target_vertex` the shortest one to it.
 pub(super) fn traverse(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaValue, Failed> {
     let vertex = call.text("vertex")?;
     let mut options = call.options(&[
@@ -48,33 +51,42 @@ pub(super) fn traverse(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaVal
         "min_confidence",
         "path_decay",
         "unique_vertices",
+        "target_vertex",
+        "prefer",
     ])?;
     let edges = edge_sources(&mut options)?;
-    let depth = options.whole("max_depth", MAX_TRAVERSAL_DEPTH)?;
-    let max_depth = depth.unwrap_or(3);
-    let depth = options.whole("min_depth", MAX_TRAVERSAL_DEPTH)?;
-    let min_depth = depth.unwrap_or(1);
-    if min_depth > max_depth {
-        return Err(options.wrong(format!(
-            "`min_depth` is {min_depth} and `max_depth` is {max_depth}, so there is no path"
-        )));
-    }
+    let unique = options.one_of(
+        "unique_vertices",
+        &[
+            ("path", UniqueVertices::Path),
+            ("global", UniqueVertices::Global),
+        ],
+    )?;
+    let prefer = options.one_of(
+        "prefer",
+        &[
+            ("steps", PreferredPath::Steps),
+            ("score", PreferredPath::Score),
+        ],
+    )?;
+    let target = path_target(options.text("target_vertex")?, prefer, unique)
+        .map_err(|error| options.refused(error))?;
+    let deepest = match target {
+        Some(_) => MAX_SHORTEST_PATH_DEPTH,
+        None => MAX_TRAVERSAL_DEPTH,
+    };
+    let max_depth = options.whole("max_depth", deepest)?;
+    let min_depth = options.whole("min_depth", deepest)?;
     let opts = TraversalOpts {
         edges,
-        max_depth,
-        min_depth,
+        max_depth: max_depth.unwrap_or(default_traversal_depth(target.as_ref())),
+        min_depth: min_depth.unwrap_or(1),
         min_confidence: options.number("min_confidence")?,
         path_decay: options.number("path_decay")?.unwrap_or(0.8),
-        unique_vertices: options
-            .one_of(
-                "unique_vertices",
-                &[
-                    ("path", UniqueVertices::Path),
-                    ("global", UniqueVertices::Global),
-                ],
-            )?
-            .unwrap_or_default(),
+        unique_vertices: unique.unwrap_or_default(),
+        target,
     };
+    check_traversal_opts(&opts).map_err(|error| options.refused(error))?;
     let paths = graph.read(call.operation, graph.reader().traverse(&vertex, &opts))?;
     answer(call, &values::json(&paths)?)
 }

@@ -70,6 +70,7 @@ pub async fn traversal_confidence_contract(backend: &dyn GraphBackend, prefix: &
                     min_confidence: case.min_confidence,
                     path_decay: case.path_decay,
                     unique_vertices: Default::default(),
+                    target: None,
                 },
             )
             .await

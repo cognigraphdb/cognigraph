@@ -23,6 +23,9 @@ pub use traversal::{
     traversal_unique_vertices_contract,
 };
 
+mod path_target;
+pub use path_target::traversal_target_contract;
+
 mod edge_lookup;
 pub use edge_lookup::{edge_keys_contract, edge_lookup_contract};
 
@@ -355,6 +358,7 @@ pub async fn edges_and_traversal_contract(backend: &dyn GraphBackend, prefix: &s
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             },
         )
         .await
@@ -879,6 +883,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     traversal_confidence_contract(backend, prefix).await;
     traversal_unique_vertices_contract(backend, prefix).await;
     traversal_edge_sources_contract(backend, prefix).await;
+    traversal_target_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
     vector_query_contract(backend, prefix).await;
     vector_range_contract(backend, prefix).await;

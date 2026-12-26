@@ -21,7 +21,7 @@ use crate::planner::{LogicalPlan, PlanOp, PlanSource, expr_reads_into};
 
 use super::resolve::expr_reads;
 use super::run::{count_op_sites, deferred_split};
-use super::traversal::is_correlated_start;
+use super::traversal_ends::is_correlated;
 
 /// What a scan can be narrowed by is found by walking back from it: over the
 /// ops of its own body, then over those before the subquery it stands in.
@@ -269,7 +269,7 @@ fn steps_to<'p>(value: &Expr, scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
                                 list: Elements::In(list),
                             }
                         }
-                        PlanSource::Traversal { start, .. } if is_correlated_start(start) => {
+                        PlanSource::Traversal { ends, .. } if is_correlated(ends) => {
                             return None;
                         }
                         _ => Step::Read {

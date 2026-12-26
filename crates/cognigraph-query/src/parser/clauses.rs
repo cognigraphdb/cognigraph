@@ -89,9 +89,12 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let (min_depth, max_depth) = build_depth_range(range)?;
             let direction = build_direction(next_non_keyword(&mut inner, "traversal direction")?)?;
             let start = build_expr(next_non_keyword(&mut inner, "traversal start")?)?;
-            let (mut edges, mut options) = (Vec::new(), Vec::new());
+            let (mut target, mut edges, mut options) = (None, Vec::new(), Vec::new());
             for part in inner {
                 match part.as_rule() {
+                    Rule::path_target => {
+                        target = Some(build_expr(first_non_keyword(part, "traversal target")?)?);
+                    }
                     Rule::edge_source => edges.push(build_edge_source(part, direction)?),
                     Rule::source_options => options = build_options(part)?,
                     _ => {}
@@ -103,7 +106,7 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
                 path_var,
                 min_depth,
                 max_depth,
-                start,
+                ends: Ends { start, target },
                 edges,
                 options,
             })

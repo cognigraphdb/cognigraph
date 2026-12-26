@@ -70,6 +70,7 @@ async fn edges_and_traversal_work() {
                 min_confidence: Some(0.7),
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             },
         )
         .await
@@ -187,6 +188,7 @@ async fn traversal_min_depth_zero_includes_start() {
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             },
         )
         .await

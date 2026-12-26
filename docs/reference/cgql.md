@@ -274,6 +274,88 @@ vertex always continues the one kept for the vertex before it.
   a vertex whose kept path ends in another type, even if a `cites` edge reaches
   it too.
 
+### Shortest path between two documents
+
+`TO` after the start names a target. The traversal then returns the one shortest
+path from the start to the target, as one row, or no row when there is none:
+
+```cgql
+FOR v, e, p IN 1..100 OUTBOUND @from TO @to signed, INBOUND cites
+RETURN {
+  hops: p.depth,
+  score: p.score,
+  via: (FOR x IN p.vertices RETURN x._id)
+}
+```
+
+`v` is the target, `e` the last edge and `p` the whole path. Directions,
+[several edge collections](#several-edge-collections) and `minConfidence` work as
+in any traversal. The search follows edges and not paths, stops at the target
+and reads only the documents of the path it returns, so it can look much further
+than a traversal without a target.
+
+The range starts at `0` or `1` and ends at `100` at most. A path with more edges
+than its end is not found. When start and target are the same document, `0..n`
+returns the path without edges, and `1..n` returns no row.
+
+`OPTIONS` can say which path is the shortest:
+
+```cgql
+FOR v, e, p IN 1..10 OUTBOUND @from TO @to relationships
+  OPTIONS { prefer: "score", minConfidence: 0.5 }
+RETURN { hops: p.depth, score: p.score }
+```
+
+| `prefer` | The path returned |
+|---|---|
+| `"steps"` (default) | The one with the fewest edges and, of those, the highest product of confidences. It is the path that `uniqueVertices: "global"` keeps for the target |
+| `"score"` | The one with the highest score within the range and, of equal scores, the fewest edges. Scores that differ by rounding alone are equal |
+
+With `"score"` a longer path wins when its edges are more certain. Two edges with
+a confidence of 0.9 score 0.518, one edge with 0.1 scores 0.08.
+
+- Where these rules leave more than one path, the first one found is returned.
+  The same data always gives the same path.
+- `"score"` compares a confidence above 1 as 1 and one below 0 as 0, so a detour
+  never raises a score. The `p.score` of the row is calculated from the values
+  as they are stored.
+- `minConfidence` leaves edges out before paths are compared. A `FILTER` runs on
+  the one row that was found: `FILTER e.type == "cites"` returns nothing when
+  that path ends in another type, and looks for no other path.
+- `prefer` needs a target, and `uniqueVertices` cannot be given with one.
+- A vertex on the path, or a target, that has edges but no document stands there
+  with its `_id` alone.
+
+Start and target may both come from rows. Each distinct pair is searched once,
+and a pair without a path has no row:
+
+```cgql
+FOR a IN people
+FILTER a.team == @team
+FOR b IN people
+FILTER b.team == @other
+FOR v, e, p IN 1..6 ANY a._id TO b._id knows
+RETURN { from: a._key, to: b._key, hops: p.depth }
+```
+
+One search may look at 250,000 edges. Every vertex on the way counts as one edge
+more for each collection and direction, and an edge below the minimum confidence
+counts like any other. With `"score"` the path with the fewest edges is looked for
+first, and what that takes counts as well. A search that needs more stops with an
+error (HTTP 400) that names both ends, so it is never mistaken for "no path".
+Lower the end of the range, follow fewer collections or one direction, use
+`"steps"`, or set a minimum confidence: what lies behind the edges it leaves out is
+not looked at. The limit of 10,000
+paths does not apply to a search, the one of 64 MiB of documents along the path
+does. Each search counts as one document read toward the row budget, a path found
+for a row of an earlier `FOR` as one more, and the time budget is checked between
+searches.
+
+`TO` is not reserved. A collection or variable may be named `to`, and queries
+that use the name keep their meaning. Only a target variable named like a
+mutation keyword (`insert`, `update`, `replace`, `remove`, `upsert`) is written in
+backticks.
+
 ### Where a traversal may appear, and what it may start from
 
 A traversal is an ordinary `FOR`: it may be the first one or a later one, and it
@@ -292,13 +374,14 @@ RETURN { person: person, contracts: n }
 Rejected at validation: a start that could never be an identifier — a number,
 boolean, null, array or object literal. Anything that might evaluate to a string
 is left to the run, where a start that is absent or not a string contributes no
-rows for that row rather than failing the query.
+rows for that row rather than failing the query. The same holds for a
+[target](#shortest-path-between-two-documents).
 
 Two costs follow from how a **correlated** start executes, and they are worth
 knowing before reaching for it:
 
-- The backend is traversed once per **distinct start value**, not once per outer
-  row, and the plan runs twice — once to discover the starts, once to answer.
+- The backend is traversed once per **distinct start value**, or distinct pair of
+  start and target, not once per outer row, and the plan runs twice — once to discover the starts, once to answer.
   Over a whole collection that is one call per member; the calls of one round
   run concurrently, at most eight in flight. A chain of correlated traversals
   (`FOR b IN 1..1 OUTBOUND a._id …` after `FOR a IN 1..1 OUTBOUND p._id …`)
@@ -316,7 +399,7 @@ knowing before reaching for it:
 `EXPLAIN` reports `correlated` on each traversal source, which is the quickest
 way to tell which of the two costs a query has.
 
-A start that names no variable — a bind variable such as `@start`, or a string
+A start or target that names no variable — a bind variable such as `@start`, or a string
 literal such as `"documents/abc"` — is uncorrelated and is fetched once before
 the run, as it always was, wherever the `FOR` sits.
 
@@ -988,7 +1071,9 @@ expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
 not available in it: give such a start as an id. Validation refuses a
 `DOCUMENT()` call there with `DOCUMENT() is not supported in a traversal start
 that reads no variable: pass the start id, or bind the document with LET and
-start from that variable`. A start that reads a variable bound above it is
+start from that variable`. With a [target](#shortest-path-between-two-documents)
+the rule is about both ends together, and the message names both. A start that
+reads a variable bound above it is
 correlated, resolved per row, and may use `DOCUMENT()`, as in
 `FOR o IN 1..1 OUTBOUND DOCUMENT(p.owner)._id manages` or
 `LET g = DOCUMENT("growers/g1") FOR o IN 1..1 OUTBOUND g._id manages`.
@@ -1411,9 +1496,9 @@ The validator checks:
   arguments; `VECTOR_SEARCH` and `TEXT_SEARCH` are not used as functions
 - `LIMIT` is greater than zero and at most 10,000; a `LIMIT`
   bind variable is checked before execution to be a non-negative integer
-- traversal depth is at most 10, a traversal start is not
-  a literal that could never be an id, and a start that reads no variable
-  does not call `DOCUMENT()`
+- traversal depth is at most 10, or 100 with a target; a traversal start or
+  target is not a literal that could never be an id, and does not call
+  `DOCUMENT()` when neither of them reads a variable
 - a traversal lists each [edge collection](#several-edge-collections) once
 - a [traversal option](#traversal-options) is known, given once, and a literal
   of its kind or a bind variable; a bound value is checked before the traversal
@@ -1625,14 +1710,16 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   contain only reads; no mutation can occur inside them. The dynamic-read
   restriction below still applies throughout the enclosing mutation.
 - **Dynamic backend reads are rejected before execution.** A mutation
-  query cannot contain `DOCUMENT()` or a traversal start that references a row
-  variable. The restriction covers its source, filters, LETs, nested read
+  query cannot contain `DOCUMENT()` or a traversal whose start or target
+  references a row variable. The restriction covers its source, filters, LETs, nested read
   subqueries, selectors, payloads, UPSERT branches, and `OLD`/`NEW` return
   expressions, including unused branches and `EXPLAIN`. Validation returns
-  `DOCUMENT() is not supported in mutation queries` or
-  `correlated traversal starts are not supported in mutation queries` before
-  materialization or any write. Direct `OLD`/`NEW` access, ordinary subqueries,
-  and traversals starting from literals or bind variables remain supported.
+  `DOCUMENT() is not supported in mutation queries`,
+  `correlated traversal starts are not supported in mutation queries` or
+  `a traversal target that reads a variable is not supported in mutation queries`
+  before materialization or any write. Direct `OLD`/`NEW` access, ordinary
+  subqueries, and traversals whose start and target are literals or bind
+  variables remain supported.
   Read the required document separately and pass the value as a mutation bind
   variable when appropriate; separate queries do not guarantee a shared
   transactional snapshot. No committed mutation is replayed to resolve reads.
@@ -1816,7 +1903,8 @@ returns a single row:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
 `traversal`, with its options as `min_confidence` and `unique_vertices` and
 its edge collections in `edges`, each as
-`{"collection": "cites", "direction": "INBOUND"}`;
+`{"collection": "cites", "direction": "INBOUND"}`, and with its `target` and
+`prefer` when it has a target;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
 A `collection_scan` that can be read for the values of a

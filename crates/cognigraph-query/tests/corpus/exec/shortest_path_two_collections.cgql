@@ -1,0 +1,8 @@
+// From `a` to every document and to one that is not there. Two paths of two
+// edges lead to `b`: the one over `d` has the higher product.
+FOR id IN ["documents/a", "documents/b", "documents/c", "documents/d", "documents/none"]
+  LET found = (
+    FOR v, e, p IN 0..5 OUTBOUND "documents/a" TO id cites, INBOUND relationships
+    RETURN (FOR x IN p.edges RETURN x._id)
+  )
+RETURN [id, found]

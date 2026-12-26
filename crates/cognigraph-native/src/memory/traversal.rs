@@ -50,40 +50,122 @@ pub(super) trait TraversalSource {
     fn edge(&self, edge: EdgeId) -> Result<Option<Arc<Value>>>;
 }
 
-/// One edge to follow from a vertex, as its index has it.
-struct Step<'a> {
-    id: EdgeId<'a>,
-    edge: &'a Neighbor,
+/// Which end of its edges a step starts from.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    /// From a vertex to the next one of a path.
+    Forwards,
+    /// From a vertex to the one before it.
+    Backwards,
 }
 
-/// The steps from `vertex`: the edge collections in the order listed, of each
-/// the outbound edges before the inbound ones, in key order.
-fn steps<'a>(
+/// One edge a path can take, as its index has it.
+#[derive(Clone, Copy)]
+pub(super) struct Step<'a> {
+    /// The place of its collection in the list of the traversal.
+    place: usize,
+    /// Whether a path takes it from `_from` to `_to`.
+    outbound: bool,
+    pub(super) edge: &'a Neighbor,
+    /// The vertex it leads to.
+    pub(super) vertex: &'a Arc<str>,
+}
+
+impl<'a> Step<'a> {
+    pub(super) fn id(&self) -> EdgeId<'a> {
+        (self.place, &self.edge.key)
+    }
+
+    /// The order of the steps from one vertex.
+    pub(super) fn order(&self) -> (usize, bool, &'a str) {
+        (self.place, !self.outbound, &self.edge.key)
+    }
+}
+
+/// The lists of edges at a vertex that a path can take, each with the place of
+/// its collection, whether the path takes them outbound, and whether they
+/// leave this vertex.
+pub(super) fn lists(opts: &TraversalOpts, way: Way) -> impl Iterator<Item = (usize, bool, bool)> {
+    let listed = opts.edges.iter().enumerate();
+    listed.flat_map(move |(place, edges)| {
+        let taken = [true, false]
+            .into_iter()
+            .filter(|outbound| match edges.direction {
+                Direction::Outbound => *outbound,
+                Direction::Inbound => !outbound,
+                Direction::Any => true,
+            });
+        taken.map(move |outbound| (place, outbound, outbound == (way == Way::Forwards)))
+    })
+}
+
+/// The steps from `vertex` over edges strong enough: the edge collections in
+/// the order listed, of each the outbound edges before the inbound ones, in key
+/// order.
+pub(super) fn steps<'a>(
     source: &'a impl TraversalSource,
     vertex: &str,
     opts: &TraversalOpts,
+    way: Way,
 ) -> impl Iterator<Item = Step<'a>> {
-    let listed = opts.edges.iter().zip(source.indexes()).enumerate();
-    listed.flat_map(move |(place, (edges, graph))| {
-        let direction = edges.direction;
-        let outbound = (direction != Direction::Inbound)
-            .then(|| graph.adjacent(vertex, true))
-            .into_iter()
-            .flatten();
-        let inbound = (direction != Direction::Outbound)
-            .then(|| graph.adjacent(vertex, false))
-            .into_iter()
-            .flatten();
-        outbound.chain(inbound).map(move |edge| Step {
-            id: (place, &edge.key),
-            edge,
+    lists(opts, way).flat_map(move |(place, outbound, leaving)| {
+        let edges = source.indexes()[place].adjacent(vertex, leaving);
+        edges.filter_map(move |edge| {
+            let strong = opts.min_confidence.is_none_or(|min| edge.confidence >= min);
+            let vertex = edge.vertex.as_ref().filter(|_| strong)?;
+            Some(Step {
+                place,
+                outbound,
+                edge,
+                vertex,
+            })
         })
     })
 }
 
+/// How many edges [`steps`] looks at.
+pub(super) fn links(
+    source: &impl TraversalSource,
+    vertex: &str,
+    opts: &TraversalOpts,
+    way: Way,
+) -> usize {
+    let lists = lists(opts, way);
+    lists
+        .map(|(place, _, leaving)| source.indexes()[place].degree(vertex, leaving))
+        .sum()
+}
+
+/// The document of an edge that an index names.
+pub(super) fn edge_document(
+    source: &impl TraversalSource,
+    id: EdgeId,
+    opts: &TraversalOpts,
+) -> Result<Arc<Value>> {
+    source.edge(id)?.ok_or_else(|| {
+        let place = &opts.edges[id.0].collection;
+        CogniGraphError::BackendError(format!("indexed edge {place}/{} has no row", id.1))
+    })
+}
+
+/// The paths a traversal returns: with a target the shortest one to it.
+pub(super) fn paths(
+    source: &impl TraversalSource,
+    start_vertex: &str,
+    opts: &TraversalOpts,
+) -> Result<Vec<TraversalPath>> {
+    match &opts.target {
+        Some(target) => {
+            let path = super::shortest::path(source, start_vertex, target, opts)?;
+            Ok(path.into_iter().collect())
+        }
+        None => walk(source, start_vertex, opts),
+    }
+}
+
 /// The paths from `start_vertex` within `opts`, breadth first: every simple
 /// one, or the one kept for each vertex (see [`UniqueVertices`]).
-pub(super) fn walk<'a>(
+fn walk<'a>(
     source: &'a impl TraversalSource,
     start_vertex: &str,
     opts: &TraversalOpts,
@@ -94,11 +176,7 @@ pub(super) fn walk<'a>(
         if let Some(edge) = edges.get(&id) {
             return Ok(edge.clone());
         }
-        let edge = source.edge(id)?.ok_or_else(|| {
-            let place = &opts.edges[id.0].collection;
-            CogniGraphError::BackendError(format!("indexed edge {place}/{} has no row", id.1))
-        })?;
-        let edge = shared(edge);
+        let edge = shared(edge_document(source, id, opts)?);
         edges.insert(id, edge.clone());
         Ok(edge)
     };
@@ -145,15 +223,9 @@ pub(super) fn walk<'a>(
             continue;
         }
         let current = nodes[index].vertex_id.clone();
-        for step in steps(source, &current, opts) {
-            let own = step.edge.confidence;
-            if opts.min_confidence.is_some_and(|min| own < min) {
-                continue;
-            }
-            let Some(next) = &step.edge.vertex else {
-                continue;
-            };
-            let confidence = nodes[index].confidence * own;
+        for step in steps(source, &current, opts, Way::Forwards) {
+            let next = step.vertex;
+            let confidence = nodes[index].confidence * step.edge.confidence;
             match &reached {
                 None if on_path(&nodes, index, next) => continue,
                 None => {}
@@ -164,7 +236,7 @@ pub(super) fn walk<'a>(
                         if nodes[known].depth == depth + 1 && confidence > nodes[known].confidence {
                             let bytes = nodes[index].bytes.saturating_add(vertex(next)?.1);
                             let node = &mut nodes[known];
-                            (node.edge, node.parent) = (Some(step.id), Some(index));
+                            (node.edge, node.parent) = (Some(step.id()), Some(index));
                             (node.confidence, node.bytes) = (confidence, bytes);
                         }
                         continue;
@@ -186,7 +258,7 @@ pub(super) fn walk<'a>(
             nodes.push(Node {
                 vertex_id: next.clone(),
                 vertex: next_doc,
-                edge: Some(step.id),
+                edge: Some(step.id()),
                 parent: Some(index),
                 depth: depth + 1,
                 confidence,

@@ -204,7 +204,7 @@ fn an_option_that_is_unknown_repeated_or_not_a_constant_is_refused() {
         assert_eq!(
             with(&format!("{{ {name}: \"bfs\" }}")),
             format!(
-                "unknown traversal option `{name}`; the options are `minConfidence` and `uniqueVertices`"
+                "unknown traversal option `{name}`; the options are `minConfidence`, `uniqueVertices` and, with `TO`, `prefer`"
             )
         );
     }
