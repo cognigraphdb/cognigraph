@@ -65,6 +65,20 @@ export async function holdNext(
   return held;
 }
 
+/** Lets the next request with this method and path pass and leaves the ones
+ * after it without an answer, until the returned function is called. */
+export async function passOnce(page: Page, method: string, path: string) {
+  let passed = false;
+  const matches = (url: URL) => url.pathname === path;
+  const handler = async (route: Route) => {
+    if (passed && route.request().method() === method) return;
+    if (route.request().method() === method) passed = true;
+    await route.fallback();
+  };
+  await page.route(matches, handler);
+  return () => page.unroute(matches, handler);
+}
+
 /** Edits the title of the document in the inspector and presses Save. */
 export async function startSave(page: Page, title: string) {
   await page.getByRole("button", { name: "Edit", exact: true }).click();

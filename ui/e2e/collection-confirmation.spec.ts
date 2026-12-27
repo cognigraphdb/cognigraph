@@ -310,12 +310,14 @@ for (const early of [false, true])
     await exact.commit();
     const title = `Fresh ${key}`;
     expect((await request.patch(path, { headers: admin, data: { title } })).status()).toBe(200);
+    // Watched from before the answer that raises it: a notice closes by itself.
+    const notice = expect(page.getByText("Document created through the API")).toBeVisible();
     if (early) await first.answer();
     await exact.answer();
     await text.answer();
     await expect(page.locator(".pagination-summary")).toContainText("1 of 1 retrieved");
     if (!early) await first.answer();
-    await expect(page.getByText("Document created through the API")).toBeVisible();
+    await notice;
     await expect(inspector(page)).toContainText(title);
     await expectRows(page, [key]);
     const sent: string[] = [];

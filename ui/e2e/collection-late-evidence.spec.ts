@@ -108,6 +108,8 @@ for (const view of ["search", "browse"] as const)
         alpha.path,
         async (route) => () => route.fulfill({ status: 503, json: { error: "unavailable" } }),
       );
+      // Watched from before the answer that raises it: a notice closes by itself.
+      const notice = expect(page.getByText(/No embedding was stored/).first()).toBeVisible();
       await first.answer();
       await refresh.arrived;
       if (second === "during") {
@@ -118,7 +120,7 @@ for (const view of ["search", "browse"] as const)
         await expectRows(page, []);
         await late.answer();
       }
-      await expect(page.getByText(/No embedding was stored/).first()).toBeVisible();
+      await notice;
       await expectRows(page, []);
       await expect(inspector(page)).toHaveCount(0);
       if (view === "search") await expect(summary(page)).toContainText("0 of 0 retrieved");
