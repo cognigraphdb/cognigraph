@@ -13,7 +13,7 @@ use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
 
 /// What one running aggregate is charged: a number and its state.
-const RUNNING_BYTES: u64 = 48;
+pub(super) const RUNNING_BYTES: u64 = 48;
 
 /// What one of the different values an aggregate has met is charged besides
 /// its key: a slot of the set and an allocation.

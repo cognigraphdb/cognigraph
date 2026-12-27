@@ -1,0 +1,4 @@
+FOR v IN 1..2 OUTBOUND "n/a" to, INBOUND cites OPTIONS { minConfidence: 0.5 }
+  FOR w IN 1..5 ANY v TO "n/b" to
+    FOR to IN to
+RETURN [v, w, to.to]

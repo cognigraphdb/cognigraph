@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
@@ -129,8 +130,8 @@ impl Fixture {
             .map_err(|error| error.0)
     }
 
-    /// A tenant holding one document, indexed for text and vector search so
-    /// its derivative files exist beside the database.
+    /// A tenant holding one document, indexed for text and vector search. Its
+    /// derivative files are complete beside the database when this returns.
     async fn populated(&self, name: &str) {
         self.create(name, false).await.unwrap();
         self.auth()
@@ -162,6 +163,17 @@ impl Fixture {
             )
             .await
             .unwrap();
+        // Saved in the background, as `.tmp` until complete: an earlier list changes by itself.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let files = self.live_files(name);
+            let saved = |kind: &str| files.iter().any(|file| file.ends_with(kind));
+            if saved(".tantivy") && saved(".vectors") && !saved(".tmp") {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{files:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     async fn holds_old_document(&self, name: &str) -> bool {

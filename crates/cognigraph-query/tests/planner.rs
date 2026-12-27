@@ -1,5 +1,5 @@
 use cognigraph_query::{
-    Direction, EdgeSource, Expr, LimitClause, LimitValue, PlanError, PlanSource, SortClause,
+    Direction, EdgeSource, Ends, Expr, LimitClause, LimitValue, PlanError, PlanSource, SortClause,
     SortDirection, SortKey, ValidationError, parse_and_plan,
 };
 
@@ -78,7 +78,10 @@ fn plans_traversal() {
             path_var: "p".into(),
             min_depth: 1,
             max_depth: 3,
-            start: Expr::BindVar("start".into()),
+            ends: Ends {
+                start: Expr::BindVar("start".into()),
+                target: None,
+            },
             edges: vec![EdgeSource {
                 collection: "relationships".into(),
                 direction: Direction::Any,

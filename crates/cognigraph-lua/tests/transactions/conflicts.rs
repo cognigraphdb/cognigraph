@@ -78,6 +78,11 @@ async fn every_kind_of_read_counts() {
             ADD,
         ),
         (
+            "the greatest value",
+            r#"graph.query("FOR d IN c COLLECT AGGREGATE m = MAX(d._key) RETURN m")"#,
+            ADD,
+        ),
+        (
             "a text search",
             r#"graph.text_search("c", "word", { fields = { "text" } })"#,
             ADD,
@@ -102,6 +107,21 @@ async fn every_kind_of_read_counts() {
             "an edge of a path",
             r#"graph.traverse("v/a", { edge_collection = "links" })"#,
             r#"[{"op":"delete","collection":"links","key":"a-b"}]"#,
+        ),
+        (
+            "a shorter path to a target",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/c" })"#,
+            r#"[{"op":"insert","collection":"links","doc":{"_from":"v/a","_to":"v/c"}}]"#,
+        ),
+        (
+            "a path to a target where there was none",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/new" })"#,
+            r#"[{"op":"insert","collection":"links","doc":{"_from":"v/b","_to":"v/new"}}]"#,
+        ),
+        (
+            "the target of a path",
+            r#"graph.traverse("v/a", { edge_collection = "links", target_vertex = "v/b" })"#,
+            r#"[{"op":"update","collection":"v","key":"b","merge":{"n":2}}]"#,
         ),
         (
             "the edge that is there",
@@ -215,4 +235,18 @@ async fn its_own_new_edge_collection_is_not_in_the_way() {
     let collections = host.store.list_collections().await.unwrap();
     let fresh = collections.iter().find(|info| info.name == "fresh");
     assert_eq!(fresh.unwrap().collection_type, "edge");
+}
+
+/// What an index knows is not read from the documents in a transaction either.
+#[tokio::test]
+async fn a_count_reads_no_document() {
+    let host = small().await;
+    let script = r#"return graph.transaction(function()
+        return graph.query([=[EXPLAIN ANALYZE FOR d IN c
+            COLLECT AGGREGATE m = MAX(d._key) WITH COUNT INTO n RETURN [m, n]]=])[1].sources[1]
+    end)"#;
+    let source = host.answer(script).await;
+    assert_eq!(source["rows"], 0, "{source}");
+    let by_key = json!({ "index": "primary", "field": "_key" });
+    assert_eq!(source["aggregates"], json!({ "m": by_key, "n": by_key }));
 }

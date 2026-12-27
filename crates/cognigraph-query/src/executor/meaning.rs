@@ -38,6 +38,7 @@ impl ExecutionError {
             | E::ExpectedVector
             | E::ExpectedArraySource
             | E::TraversalStartNotId(_)
+            | E::TraversalTargetNotId(_)
             // The caller named the wrong document.
             | E::InvalidDocumentKey
             | E::MutationKeyOutsideCollection { .. } => CogniGraphError::ValidationError(message),

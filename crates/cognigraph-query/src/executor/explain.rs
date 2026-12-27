@@ -13,7 +13,7 @@ use super::materialize::is_synthetic_var;
 use super::pushdown::{ScanPushdown, analyze_scan, traversal_min_confidence, vector_threshold};
 use super::run::AnalyzeState;
 use super::top_k::{render_limit_pushdown, render_option, render_top_k};
-use super::traversal::is_correlated_start;
+use super::traversal_ends::is_correlated;
 use super::{ExecutionError, validation};
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
 use crate::traversal_options;
@@ -192,7 +192,7 @@ fn describe_source(
             min_depth,
             max_depth,
             edges,
-            start,
+            ends,
             options,
         } => {
             // Only the variables the query actually named: the parser invents
@@ -201,7 +201,7 @@ fn describe_source(
                 .into_iter()
                 .filter(|name| !is_synthetic_var(name))
                 .collect();
-            let (min_confidence, unique_vertices) = traversal_options::describe(options);
+            let shown = traversal_options::describe(options, ends.target.is_some());
             let edges = edges.iter().map(|edges| {
                 let direction = format!("{:?}", edges.direction).to_uppercase();
                 json!({ "collection": edges.collection, "direction": direction })
@@ -210,23 +210,35 @@ fn describe_source(
             "kind": "traversal",
             "edges": edges.collect::<Vec<_>>(),
             "vars": vars,
-            // A correlated start resolves once per distinct start value during
+            // The one path to it is searched from both ends.
+            "target": ends.target.as_ref().map(render_end),
+            "prefer": shown.prefer,
+            // Correlated ends resolve once per distinct pair of values during
             // the run instead of once before it — the single biggest thing to
             // know about what this traversal will cost.
-            "correlated": is_correlated_start(start),
+            "correlated": is_correlated(ends),
             "depth_range": format!("{min_depth}..{max_depth}"),
             "depth": depth,
-            "min_confidence": min_confidence,
-            "unique_vertices": unique_vertices,
+            "min_confidence": shown.min_confidence,
+            "unique_vertices": shown.unique_vertices,
             // Only exact depth 1..1 may prune by confidence (deeper
             // pruning removes paths THROUGH weak edges — post-FILTER
-            // semantics differ).
-            "min_confidence_pushdown": (*min_depth == 1 && *max_depth == 1)
-                .then(|| traversal_min_confidence(plan, edge_var).map(|v| v.to_string()))
-                .flatten(),
+            // semantics differ), and none does with a target.
+            "min_confidence_pushdown": traversal_min_confidence(plan, source).map(|v| v.to_string()),
             })
         }
     })
+}
+
+/// The target as written when it is short: a text, a bind variable or a field.
+fn render_end(end: &crate::ast::Expr) -> Value {
+    use crate::ast::Expr;
+    match end {
+        Expr::String(id) => json!(id),
+        Expr::BindVar(name) => json!(format!("@{name}")),
+        Expr::Identifier(path) => json!(path.join(".")),
+        _ => json!("expression"),
+    }
 }
 
 /// The searched fields: their names, or the bind variable that holds them.

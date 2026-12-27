@@ -26,6 +26,9 @@ impl NativeBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         cognigraph_core::check_edge_sources(&opts.edges)?;
+        if opts.target.is_some() {
+            cognigraph_core::check_traversal_opts(opts)?;
+        }
         if self.paged() {
             return self.traverse_paged(start_vertex, opts);
         }
@@ -40,7 +43,7 @@ impl NativeBackend {
                 .map(|name| collection(&state, name))
                 .collect::<Result<_>>()?,
         };
-        super::traversal::walk(&source, start_vertex, opts)
+        super::traversal::paths(&source, start_vertex, opts)
     }
 
     pub(super) fn vector_search_impl(

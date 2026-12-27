@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use cognigraph_core::{
     BatchOp, CollectionInfo, CollectionType, ComparedField, Direction, DocumentId, FieldPredicate,
     GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result, SearchHit, SortOrder,
-    SortedDocuments, TraversalOpts, TraversalPath, VectorSearchOpts,
+    SortedDocuments, Summarized, Summary, TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::Value;
@@ -159,6 +159,22 @@ impl GraphBackend for CountingBackend {
             self.read(c, &found.documents);
         }
         Ok(found)
+    }
+    async fn summary_indexes(
+        &self,
+        c: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        self.inner.summary_indexes(c, filter, wanted).await
+    }
+    async fn summarize(
+        &self,
+        c: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        self.inner.summarize(c, predicates, wanted).await
     }
     async fn document_count(&self, c: &str) -> Result<Option<usize>> {
         self.inner.document_count(c).await

@@ -10,9 +10,8 @@ use cognigraph_core::GraphBackend;
 use serde_json::Value;
 
 use super::run::RunCx;
-use super::{
-    ExecutionError, backend_execution_error, eval, fetch_together, materialize, run, traversal,
-};
+use super::traversal_ends::{EndIds, Route, is_correlated};
+use super::{ExecutionError, backend_execution_error, eval, fetch_together, materialize, run};
 use crate::planner::LogicalPlan;
 
 pub(super) async fn execute_read(
@@ -52,14 +51,14 @@ impl eval::DocumentSource for PendingDocuments {
 
 /// Traversals a correlated `FOR` asked for but could not resolve (D2).
 ///
-/// Keyed by site and start vertex: the depth, direction and edge collection are
-/// fixed per site, so the start is all that varies. Distinct starts dedupe
-/// naturally, which is what makes one traversal per *outer value* rather than
-/// per outer row.
+/// Keyed by site and ends: the depth, direction and edge collection are fixed
+/// per site, so the start and the target are all that varies. Distinct ones
+/// dedupe naturally, which is what makes one traversal per *outer value* rather
+/// than per outer row.
 #[derive(Default)]
 struct PendingTraversals {
-    resolved: HashMap<(usize, String), Arc<Vec<run::TraversalHit>>>,
-    missing: std::sync::Mutex<std::collections::BTreeSet<(usize, String)>>,
+    resolved: HashMap<(usize, EndIds), Arc<Vec<run::TraversalHit>>>,
+    missing: std::sync::Mutex<std::collections::BTreeSet<(usize, EndIds)>>,
     /// Set by a miss: the round's rows may lack this traversal's hits.
     missed: Arc<AtomicBool>,
 }
@@ -68,15 +67,15 @@ impl run::TraversalSource for PendingTraversals {
     fn get(
         &self,
         site: usize,
-        start: &str,
-        _opts: &cognigraph_core::TraversalOpts,
+        ends: &EndIds,
+        _route: &Route,
     ) -> Result<Option<Arc<Vec<run::TraversalHit>>>, ExecutionError> {
-        Ok(self.resolved.get(&(site, start.to_string())).cloned())
+        Ok(self.resolved.get(&(site, ends.clone())).cloned())
     }
-    fn miss(&self, site: usize, start: &str) {
+    fn miss(&self, site: usize, ends: &EndIds) {
         self.missed.store(true, Ordering::Relaxed);
         if let Ok(mut missing) = self.missing.lock() {
-            missing.insert((site, start.to_string()));
+            missing.insert((site, ends.clone()));
         }
     }
     // See `fetch_unresolved`.
@@ -213,7 +212,7 @@ fn non_convergence() -> ExecutionError {
 /// The reads the last run recorded as missing and not fetched yet.
 struct Unresolved {
     docs: Vec<String>,
-    hops: Vec<(usize, String)>,
+    hops: Vec<(usize, EndIds)>,
 }
 
 /// What the last run could not resolve, or `None` when the run is complete
@@ -228,12 +227,12 @@ fn unresolved(docs: &PendingDocuments, hops: &PendingTraversals) -> Option<Unres
         .into_iter()
         .filter(|id| !docs.resolved.contains_key(id))
         .collect();
-    let wanted_hops: Vec<(usize, String)> = hops
+    let wanted_hops: Vec<(usize, EndIds)> = hops
         .missing
         .lock()
         .map(|missing| missing.iter().cloned().collect())
         .unwrap_or_default();
-    let unresolved_hops: Vec<(usize, String)> = wanted_hops
+    let unresolved_hops: Vec<(usize, EndIds)> = wanted_hops
         .into_iter()
         .filter(|key| !hops.resolved.contains_key(key))
         .collect();
@@ -250,7 +249,7 @@ fn unresolved(docs: &PendingDocuments, hops: &PendingTraversals) -> Option<Unres
 ///
 /// A fetched document or traversal is kept for every later round, so it is
 /// retained on the memory meter when it arrives, before it is kept: once per
-/// distinct id, or site and start, since a repeated one is never fetched
+/// distinct id, or site and ends, since a repeated one is never fetched
 /// again. The caller releases the discarded round's rows first, so this
 /// charge outlives them.
 async fn fetch_unresolved(
@@ -311,9 +310,9 @@ async fn fetch_unresolved(
     .await?;
 
     let mut traversals = Vec::with_capacity(unresolved_hops.len());
-    for (site_id, start) in unresolved_hops {
+    for (site_id, ends) in unresolved_hops {
         let Some(run::SiteRows::CorrelatedTraversal {
-            opts,
+            route,
             bind_edge,
             bind_path,
         }) = sites.get(&site_id)
@@ -322,14 +321,16 @@ async fn fetch_unresolved(
                 "correlated traversal site lost its parameters".into(),
             ));
         };
-        traversals.push((site_id, start, opts, (*bind_edge, *bind_path)));
+        let opts = route.between(&ends);
+        traversals.push((site_id, ends, opts, (*bind_edge, *bind_path)));
     }
     let resolved = &mut hops.resolved;
     fetch_together::in_order(
         traversals,
         fetch_together::IN_FLIGHT,
-        |(site_id, start, opts, named)| {
+        |(site_id, ends, opts, named)| {
             cx.deadline.check()?;
+            ends.charge_search(cx)?;
             Ok(async move {
                 // Checked again when the traversal is sent, as for lookups.
                 cx.deadline.check()?;
@@ -338,16 +339,16 @@ async fn fetch_unresolved(
                 // vertex with no edges.
                 let started = std::time::Instant::now();
                 let paths = backend
-                    .traverse(&start, opts)
+                    .traverse(&ends.start, &opts)
                     .await
                     .map_err(backend_execution_error)?;
                 let ms = started.elapsed().as_secs_f64() * 1000.0;
-                Ok::<_, ExecutionError>((site_id, start, named, paths, ms))
+                Ok::<_, ExecutionError>((site_id, ends, named, paths, ms))
             })
         },
-        |(site_id, start, (bind_edge, bind_path), paths, ms)| {
+        |(site_id, ends, (bind_edge, bind_path), paths, ms)| {
             cx.deadline.check()?;
-            cx.charge(paths.len())?;
+            ends.charge_paths(paths.len(), cx)?;
             cx.record_site(site_id, paths.len(), ms);
             let hits: Vec<_> = paths
                 .into_iter()
@@ -357,7 +358,7 @@ async fn fetch_unresolved(
                 cx.memory
                     .retain(run::hits_weight(&hits, bind_edge, bind_path))?;
             }
-            resolved.insert((site_id, start), Arc::new(hits));
+            resolved.insert((site_id, ends), Arc::new(hits));
             Ok(())
         },
     )
@@ -429,9 +430,9 @@ fn op_reads(op: &crate::planner::PlanOp) -> usize {
         PlanOp::LetSubquery { plan, .. } => plan_reads(plan),
         // A correlated traversal resolves per row, through the same loop.
         PlanOp::For {
-            source: PlanSource::Traversal { start, .. },
+            source: PlanSource::Traversal { ends, .. },
             ..
-        } => usize::from(traversal::is_correlated_start(start)) + expr_reads(start),
+        } => usize::from(is_correlated(ends)) + ends.exprs().map(expr_reads).sum::<usize>(),
         PlanOp::For {
             source: PlanSource::Expression(expr),
             ..

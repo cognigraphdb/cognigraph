@@ -56,7 +56,7 @@ fn what_may_stand_there_is_listed_in_the_words_of_the_language() {
         ),
         (
             "FOR v IN 1..2 OUTBOUND \"a/1\" RETURN v",
-            "expected a name, an operator, OUTBOUND, INBOUND or ANY; `RETURN` is a reserved word \
+            "expected a name, an operator, OUTBOUND, INBOUND, ANY or TO; `RETURN` is a reserved word \
              and names a collection only between backticks",
         ),
         (

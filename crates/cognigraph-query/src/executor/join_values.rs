@@ -6,7 +6,8 @@
 //! that hold one of the values those rows give, and is handed to the store
 //! as if the query had listed them: `o.customer IN [..]`. The store looks
 //! them up in an index or tests each document in place; either way the
-//! others are not copied out of it.
+//! others are not copied out of it. A condition such as `o.total >= c.low`
+//! gives each row a range, and the store is handed all of them.
 //!
 //! The list only has to hold every value a row can bring, never exactly
 //! those: the `FILTER` it came from still runs. So whatever cannot be told
@@ -15,13 +16,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::{BinaryOp, Expr, LetClause, is_synthetic_var};
-use crate::comparison::{as_push_predicate, push_value, var_path};
+use crate::ast::{Expr, LetClause, is_synthetic_var};
+use crate::comparison::as_push_predicate;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource, expr_reads_into};
 
+use super::join_conditions::{Bounded, bounded, compared, conjuncts, filters};
 use super::resolve::expr_reads;
 use super::run::{count_op_sites, deferred_split};
-use super::traversal::is_correlated_start;
+use super::traversal_ends::is_correlated;
 
 /// What a scan can be narrowed by is found by walking back from it: over the
 /// ops of its own body, then over those before the subquery it stands in.
@@ -79,10 +81,26 @@ impl<'p, 's> Scope<'p, 's> {
 /// A condition that lets through only documents with certain values.
 pub(super) struct JoinKey<'p> {
     pub path: Vec<String>,
-    /// The value each row compares `path` with, or the list of them.
-    pub value: &'p Expr,
-    pub listed: bool,
+    pub asks: Asks<'p>,
     pub steps: Vec<Step<'p>>,
+}
+
+/// What each row compares the field with.
+pub(super) enum Asks<'p> {
+    Value(&'p Expr),
+    /// The values it lists.
+    Listed(&'p Expr),
+    /// Bounds, all of which hold.
+    Within(Vec<Bounded<'p>>),
+}
+
+impl<'p> Asks<'p> {
+    pub fn exprs(&self) -> Vec<&'p Expr> {
+        match self {
+            Self::Value(value) | Self::Listed(value) => vec![value],
+            Self::Within(bounds) => bounds.iter().map(|(_, bound)| *bound).collect(),
+        }
+    }
 }
 
 /// What produces the rows that reach a scan, for the variables that matter.
@@ -115,16 +133,24 @@ pub(super) enum Elements<'p> {
 /// decide. Conditions with constants are not among them: the store has
 /// those already.
 pub(super) fn join_keys<'p>(var: &str, scope: &Scope<'p, '_>) -> Vec<JoinKey<'p>> {
-    filters(scope.plan.row_ops().iter())
-        .filter_map(|condition| {
-            let (path, value, listed) = compared(condition, var)?;
-            let steps = steps_to(value, scope)?;
-            Some(JoinKey {
-                path,
-                value,
-                listed,
-                steps,
-            })
+    let conditions = || filters(scope.plan.row_ops().iter());
+    let values = conditions().filter_map(|condition| {
+        let (path, value, listed) = compared(condition, var)?;
+        let asks = if listed {
+            Asks::Listed(value)
+        } else {
+            Asks::Value(value)
+        };
+        Some((path, asks))
+    });
+    // A bound that is not known yet leaves the others of its field.
+    let known = |bound: &Expr| steps_to(&[bound], scope).is_some();
+    let ranges = bounded(conditions(), var, known).into_iter();
+    values
+        .chain(ranges.map(|(path, bounds)| (path, Asks::Within(bounds))))
+        .filter_map(|(path, asks)| {
+            let steps = steps_to(&asks.exprs(), scope)?;
+            Some(JoinKey { path, asks, steps })
         })
         .collect()
 }
@@ -133,61 +159,6 @@ pub(super) fn join_keys<'p>(var: &str, scope: &Scope<'p, '_>) -> Vec<JoinKey<'p>
 pub(super) fn join_paths(var: &str, scope: &Scope<'_, '_>) -> Vec<Vec<String>> {
     let paths: BTreeSet<_> = join_keys(var, scope).into_iter().map(|k| k.path).collect();
     paths.into_iter().collect()
-}
-
-/// The conjuncts of every `FILTER` among `ops`.
-fn filters<'p>(ops: impl Iterator<Item = &'p PlanOp>) -> impl Iterator<Item = &'p Expr> {
-    ops.filter_map(|op| match op {
-        PlanOp::Filter(filter) => Some(conjuncts(filter)),
-        _ => None,
-    })
-    .flatten()
-}
-
-fn conjuncts(filter: &Expr) -> Vec<&Expr> {
-    let mut found = Vec::new();
-    let mut left = vec![filter];
-    while let Some(expr) = left.pop() {
-        match expr {
-            Expr::Binary {
-                left: first,
-                op: BinaryOp::And,
-                right: second,
-            } => left.extend([second.as_ref(), first.as_ref()]),
-            condition => found.push(condition),
-        }
-    }
-    found
-}
-
-/// `var.path == value`, either way round, or `var.path IN value`.
-fn compared<'p>(condition: &'p Expr, var: &str) -> Option<(Vec<String>, &'p Expr, bool)> {
-    let Expr::Binary { left, op, right } = condition else {
-        return None;
-    };
-    if as_push_predicate(condition, var).is_some() {
-        return None;
-    }
-    // A list or an object is compared element by element, which neither an
-    // index nor a hashed list does.
-    let single = |value: &'p Expr| {
-        !matches!(
-            value,
-            Expr::Array(_) | Expr::Object(_) | Expr::Expand { .. }
-        )
-    };
-    match op {
-        BinaryOp::Eq => var_path(left, var)
-            .map(|path| (path, right.as_ref()))
-            .or_else(|| var_path(right, var).map(|path| (path, left.as_ref())))
-            .filter(|(_, value)| single(value))
-            .map(|(path, value)| (path, value, false)),
-        // Nothing is in what is written as a single value.
-        BinaryOp::In => var_path(left, var)
-            .filter(|_| push_value(right).is_none())
-            .map(|path| (path, right.as_ref(), true)),
-        _ => None,
-    }
 }
 
 /// Whether the store applied `condition` when it read a source of `plan`.
@@ -221,11 +192,14 @@ fn kept_or_bound<'p>(op: &'p PlanOp, plan: &LogicalPlan) -> Option<Step<'p>> {
     }
 }
 
-/// What to go through, in order, for every value `value` takes at the scan
-/// that stands at `scope`, or `None` when that is not known before the query
-/// runs.
-fn steps_to<'p>(value: &Expr, scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
-    let wanted = reads(value)?;
+/// What to go through, in order, for every value `values` take together at the
+/// scan that stands at `scope`, or `None` when that is not known before the
+/// query runs.
+fn steps_to<'p>(values: &[&Expr], scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
+    let mut wanted = BTreeSet::new();
+    for value in values {
+        wanted.append(&mut reads(value)?);
+    }
     // From the last op on the rows of the body back to the start of the
     // outermost one. A document joined to a row that fails a later condition
     // of the same body is dropped with it.
@@ -269,7 +243,7 @@ fn steps_to<'p>(value: &Expr, scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
                                 list: Elements::In(list),
                             }
                         }
-                        PlanSource::Traversal { start, .. } if is_correlated_start(start) => {
+                        PlanSource::Traversal { ends, .. } if is_correlated(ends) => {
                             return None;
                         }
                         _ => Step::Read {

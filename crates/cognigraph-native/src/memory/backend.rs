@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
     FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
-    SearchHit, SortOrder, SortedDocuments, TextSearchResult, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    SearchHit, SortOrder, SortedDocuments, Summarized, Summary, TextSearchResult, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -395,6 +395,24 @@ impl GraphBackend for NativeBackend {
         limit: usize,
     ) -> Result<Option<SortedDocuments>> {
         self.list_documents_sorted_impl(collection, predicates, sort, fields, limit)
+    }
+
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        self.summary_indexes_impl(collection, filter, wanted)
+    }
+
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        self.summarize_impl(collection, predicates, wanted)
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

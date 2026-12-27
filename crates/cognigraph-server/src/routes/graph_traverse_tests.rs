@@ -33,7 +33,7 @@ async fn state() -> AppState {
     state
 }
 
-async fn post(state: &AppState, body: &Value) -> (StatusCode, String) {
+pub(super) async fn post(state: &AppState, body: &Value) -> (StatusCode, String) {
     let app = Router::new()
         .nest("/api/graph", super::router())
         .with_state(state.clone());
@@ -207,5 +207,165 @@ async fn what_the_route_cannot_follow_is_refused_and_says_why() {
         if status == StatusCode::BAD_REQUEST {
             assert!(text.contains("validation_error"), "{text}");
         }
+    }
+}
+
+/// `v/n0` to `v/n12` in a line, and a shorter way from `n0` to `n3` that is
+/// worth less.
+pub(super) async fn line() -> AppState {
+    let state = AppState::new(NativeBackend::new());
+    for n in 0..=12 {
+        let vertex = json!({ "_key": format!("n{n}") });
+        state.backend.create_document("v", vertex).await.unwrap();
+    }
+    let steps = (0..12).map(|n| (n, n + 1, 1.0)).chain([(0, 3, 0.3)]);
+    for (from, to, confidence) in steps {
+        let edge = json!({
+            "_from": format!("v/n{from}"), "_to": format!("v/n{to}"), "confidence": confidence
+        });
+        state.backend.create_edge("next", edge).await.unwrap();
+    }
+    state
+}
+
+#[tokio::test]
+async fn a_target_gives_the_one_shortest_path() {
+    let state = line().await;
+    for (options, expected) in [
+        // Further than a traversal without a target may look, without asking.
+        (
+            json!({ "target_vertex": "v/n12" }),
+            vec!["n0n3n4n5n6n7n8n9n10n11n12"],
+        ),
+        (json!({ "target_vertex": "v/n3" }), vec!["n0n3"]),
+        (
+            json!({ "target_vertex": "v/n3", "prefer": "steps" }),
+            vec!["n0n3"],
+        ),
+        // Three steps of 0.8 each are worth more than one of 0.3 x 0.8.
+        (
+            json!({ "target_vertex": "v/n3", "prefer": "score" }),
+            vec!["n0n1n2n3"],
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "prefer": "score", "max_depth": 2 }),
+            vec!["n0n3"],
+        ),
+        // Every step costs nothing or everything.
+        (
+            json!({ "target_vertex": "v/n12", "prefer": "score", "path_decay": 1 }),
+            vec!["n0n1n2n3n4n5n6n7n8n9n10n11n12"],
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "min_confidence": 0.5 }),
+            vec!["n0n1n2n3"],
+        ),
+        (json!({ "target_vertex": "v/n12", "max_depth": 9 }), vec![]),
+        (
+            json!({ "target_vertex": "v/n12", "direction": "inbound" }),
+            vec![],
+        ),
+        // The start is a path of no steps, if it is asked for.
+        (
+            json!({ "target_vertex": "v/n0", "direction": "any" }),
+            vec![],
+        ),
+        (
+            json!({ "target_vertex": "v/n0", "min_depth": 0 }),
+            vec!["n0"],
+        ),
+        (
+            json!({ "target_vertex": "v/n0", "min_depth": 0, "max_depth": 0 }),
+            vec!["n0"],
+        ),
+        (json!({ "target_vertex": "v/none" }), vec![]),
+        // Null is the same as leaving it out.
+        (
+            json!({ "target_vertex": "v/n3", "prefer": null, "unique_vertices": null, "max_depth": null }),
+            vec!["n0n3"],
+        ),
+        // Without a target the depth is 3 as before.
+        (
+            json!({ "target_vertex": null, "min_depth": 3 }),
+            vec!["n0n1n2n3", "n0n3n4n5"],
+        ),
+    ] {
+        let mut asked = json!({ "start_vertex": "v/n0", "edge_collection": "next" });
+        asked
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        assert_eq!(paths(&state, asked).await, expected, "{options}");
+    }
+}
+
+#[tokio::test]
+async fn a_target_that_does_not_fit_the_other_options_is_refused() {
+    let state = line().await;
+    for (options, status, expected) in [
+        (
+            json!({ "prefer": "score" }),
+            StatusCode::BAD_REQUEST,
+            "`prefer` needs a `target_vertex`",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "unique_vertices": "global" }),
+            StatusCode::BAD_REQUEST,
+            "`unique_vertices` does not go with a `target_vertex`",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "max_depth": 101 }),
+            StatusCode::BAD_REQUEST,
+            "`max_depth` is 101; the maximum with a target is 100",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "min_depth": 2 }),
+            StatusCode::BAD_REQUEST,
+            "with a target it is 0 or 1",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "max_depth": 0 }),
+            StatusCode::BAD_REQUEST,
+            "`min_depth` is 1 and `max_depth` is 0",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "prefer": "score", "path_decay": 1.5 }),
+            StatusCode::BAD_REQUEST,
+            "`path_decay` is 1.5",
+        ),
+        // Without a target the maximum is the one it was.
+        (
+            json!({ "max_depth": 11 }),
+            StatusCode::BAD_REQUEST,
+            "the maximum is 10",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "prefer": "cheapest" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "prefer",
+        ),
+        (
+            json!({ "target_vertex": { "_id": "v/n3" } }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "target_vertex",
+        ),
+        (
+            json!({ "target_vertex": "_users/admin" }),
+            StatusCode::FORBIDDEN,
+            "_users",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "edge_collection": "absent" }),
+            StatusCode::NOT_FOUND,
+            "absent",
+        ),
+    ] {
+        let mut body = json!({ "start_vertex": "v/n0", "edge_collection": "next" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        let (answered, text) = post(&state, &body).await;
+        assert_eq!(answered, status, "{options}: {text}");
+        assert!(text.contains(expected), "{options}: {text}");
     }
 }

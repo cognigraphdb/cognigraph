@@ -4,7 +4,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 
 use cognigraph_core::{
-    DEFAULT_EDGE_COLLECTION, Direction, NamedEdges, TraversalOpts, UniqueVertices,
+    DEFAULT_EDGE_COLLECTION, Direction, NamedEdges, PreferredPath, TraversalOpts, UniqueVertices,
     named_edge_sources,
 };
 
@@ -154,8 +154,9 @@ struct TraverseRequest {
     /// another at any vertex.
     #[serde(default)]
     edge_collections: Option<Vec<NamedEdges>>,
-    #[serde(default = "default_max_depth")]
-    max_depth: u32,
+    /// 3 when absent, and with a target the most there is.
+    #[serde(default)]
+    max_depth: Option<u32>,
     #[serde(default = "default_min_depth")]
     min_depth: u32,
     #[serde(default)]
@@ -166,12 +167,16 @@ struct TraverseRequest {
     path_decay: f64,
     /// `path` (the default) returns every path, `global` each vertex once.
     #[serde(default)]
-    unique_vertices: UniqueVertices,
+    unique_vertices: Option<UniqueVertices>,
+    /// Return the one shortest path to this vertex.
+    #[serde(default)]
+    target_vertex: Option<String>,
+    /// Which path to the target is the shortest: the one with the fewest
+    /// `steps` (the default) or the one with the best `score`.
+    #[serde(default)]
+    prefer: Option<PreferredPath>,
 }
 
-fn default_max_depth() -> u32 {
-    3
-}
 fn default_min_depth() -> u32 {
     1
 }
@@ -183,15 +188,18 @@ async fn traverse(
     State(state): State<AppState>,
     Json(req): Json<TraverseRequest>,
 ) -> Result<Answer, AppError> {
-    cognigraph_core::check_traversal_depths(req.min_depth, req.max_depth)?;
+    let target = cognigraph_core::path_target(req.target_vertex, req.prefer, req.unique_vertices)?;
+    let default_depth = cognigraph_core::default_traversal_depth(target.as_ref());
     let opts = TraversalOpts {
-        max_depth: req.max_depth,
+        max_depth: req.max_depth.unwrap_or(default_depth),
         min_depth: req.min_depth,
         edges: named_edge_sources(req.edge_collection, req.edge_collections, req.direction)?,
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
-        unique_vertices: req.unique_vertices,
+        unique_vertices: req.unique_vertices.unwrap_or_default(),
+        target,
     };
+    cognigraph_core::check_traversal_opts(&opts)?;
 
     let backend = state.backend.clone();
     let start = req.start_vertex;
@@ -205,6 +213,14 @@ async fn traverse(
 #[cfg(test)]
 #[path = "graph_traverse_tests.rs"]
 mod traverse_tests;
+
+#[cfg(test)]
+#[path = "graph_defaults_tests.rs"]
+mod defaults_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "graph_tenant_tests.rs"]
+mod tenant_tests;
 
 #[cfg(test)]
 mod tests {
@@ -233,12 +249,14 @@ mod tests {
             start_vertex: start.into(),
             edge_collection: Some(edge_collection.into()),
             edge_collections: None,
-            max_depth: 2,
+            max_depth: Some(2),
             min_depth: 1,
             direction: Direction::default(),
             min_confidence: None,
             path_decay: 0.8,
-            unique_vertices: UniqueVertices::Path,
+            unique_vertices: None,
+            target_vertex: None,
+            prefer: None,
         }
     }
 

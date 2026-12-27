@@ -177,6 +177,19 @@ FOR v, e, p IN 1..5 OUTBOUND @start document_relations
   RETURN { vertex: v._id, hops: p.depth }
 ```
 
+How two documents are connected is a question with a target. `TO` names it, and
+the answer is the one [shortest path](../reference/cgql.md#shortest-path-between-two-documents),
+or no row:
+
+```cgql
+FOR v, e, p IN 1..100 ANY @start TO @end document_relations
+  RETURN {
+    hops: p.depth,
+    via: (FOR x IN p.vertices RETURN x._id),
+    by: (FOR x IN p.edges RETURN x._id)
+  }
+```
+
 Vector search as a source:
 
 ```cgql

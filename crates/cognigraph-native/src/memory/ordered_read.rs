@@ -15,27 +15,34 @@ use serde_json::Value;
 use super::candidates::{Candidates, PRIMARY, Wanted, is_key, lookup, lookup_by};
 use super::indexed_read::Row;
 use super::indexes::index_name;
-use super::ordered::{Compared, Fit, Ordered, compared, compared_fields};
+use super::ordered::{
+    Compared, Entry, Fit, Ordered, Purpose, compared, compared_fields, ranges_left,
+};
 use super::{NativeBackend, NativeState};
 
 /// The most documents that are read by their keys without asking whether
 /// fewer would do.
 const HANDFUL: usize = 16;
 
+/// The bound of a range of texts.
+fn text(bound: Bound<&Value>) -> Bound<&str> {
+    bound.map(|value| value.as_str().unwrap_or_default())
+}
+
 /// How a collection can be read in order.
-enum Way<'a> {
+pub(super) enum Way<'a> {
     /// By `_key`, for the comparisons at these places of the filter.
     Key(Vec<usize>),
     Index(&'a IndexDef, Fit),
 }
 
 impl<'a> Way<'a> {
-    /// Every way for a filter, and for a sort when there is one.
-    fn all(
+    /// Every way for a filter and a purpose.
+    pub(super) fn all(
         state: &'a NativeState,
         collection: &str,
         filter: &[Compared<'_>],
-        sort: Option<&SortOrder>,
+        purpose: Purpose<'_>,
     ) -> Vec<Self> {
         if !state.collection_types.contains_key(collection) {
             return Vec::new();
@@ -45,12 +52,12 @@ impl<'a> Way<'a> {
             (op.is_range() && is_key(path)).then_some(at)
         };
         let ranges: Vec<usize> = filter.iter().enumerate().filter_map(on_key).collect();
-        let by_key = match sort {
-            Some(sort) => matches!(sort.paths.as_slice(), [path] if is_key(path)),
+        let by_key = match purpose.order() {
+            Some(order) => matches!(order, [path] if is_key(path)),
             None => !ranges.is_empty(),
         };
         let defs = state.indexes.get(collection).into_iter().flatten();
-        let fits = defs.filter_map(|def| Some(Way::Index(def, Fit::new(def, filter, sort)?)));
+        let fits = defs.filter_map(|def| Some(Way::Index(def, Fit::new(def, filter, purpose)?)));
         by_key
             .then_some(Way::Key(ranges))
             .into_iter()
@@ -70,7 +77,15 @@ impl<'a> Way<'a> {
         }
     }
 
-    fn by(&self) -> IndexLookup {
+    /// Whether its documents are those of all so many comparisons.
+    pub(super) fn answers_all(&self, comparisons: usize) -> bool {
+        match self {
+            Way::Key(ranges) => ranges.len() == comparisons,
+            Way::Index(_, fit) => fit.answers_all(comparisons),
+        }
+    }
+
+    pub(super) fn by(&self) -> IndexLookup {
         match self {
             Way::Key(_) => lookup(PRIMARY, &["_key".to_string()]),
             Way::Index(def, _) => lookup_by(def),
@@ -78,7 +93,7 @@ impl<'a> Way<'a> {
     }
 
     /// The index that has to be put in order first.
-    fn missing(&self, state: &NativeState, collection: &str) -> Option<Wanted> {
+    pub(super) fn missing(&self, state: &NativeState, collection: &str) -> Option<Wanted> {
         match self {
             Way::Index(def, _) if state.ordered_entries(collection, def).is_none() => {
                 Some(Wanted::Order((*def).clone()))
@@ -87,8 +102,40 @@ impl<'a> Way<'a> {
         }
     }
 
+    /// The least or the greatest value of the field in the order of which the
+    /// documents are.
+    pub(super) fn extreme(
+        &self,
+        state: &NativeState,
+        collection: &str,
+        filter: &[FieldPredicate],
+        greatest: bool,
+    ) -> Option<Value> {
+        match self {
+            Way::Key(_) => {
+                let mut keys = self.keys(state, collection, filter, greatest);
+                Some(keys.next()?.into())
+            }
+            Way::Index(def, fit) => {
+                let entries = state.ordered_entries(collection, def)?;
+                fit.extreme(entries, filter, greatest).cloned()
+            }
+        }
+    }
+
+    /// How many ranges the rows of a join ask for: each is looked up by
+    /// itself.
+    fn lookups(&self, filter: &[FieldPredicate]) -> usize {
+        let (Way::Key(ranges) | Way::Index(_, Fit { ranges, .. })) = self;
+        let listed = ranges.iter().map(|&at| &filter[at]);
+        listed
+            .filter(|p| p.op == PredicateOp::Within)
+            .filter_map(|p| p.value.as_array().map(Vec::len))
+            .sum()
+    }
+
     /// The keys of the documents, in order.
-    fn keys<'s>(
+    pub(super) fn keys<'s>(
         &self,
         state: &'s NativeState,
         collection: &str,
@@ -97,22 +144,43 @@ impl<'a> Way<'a> {
     ) -> Box<dyn Iterator<Item = &'s str> + 's> {
         match self {
             Way::Key(ranges) => {
-                let keys = state.key_range(collection, ranges.iter().map(|&at| &filter[at]));
+                let Some(ranges) = ranges_left(filter, ranges) else {
+                    let all = (Bound::Unbounded, Bound::Unbounded);
+                    let keys = state.key_range(collection, all);
+                    return if descending {
+                        Box::new(keys.rev())
+                    } else {
+                        keys
+                    };
+                };
+                let mut found: Vec<_> = ranges
+                    .as_slice()
+                    .iter()
+                    // A key is a text, and nothing else is in an order with one.
+                    .filter(|range| range.is_of_texts())
+                    .map(|range| {
+                        let bounds = (text(range.from()), text(range.to()));
+                        state.key_range(collection, bounds)
+                    })
+                    .collect();
                 if descending {
-                    Box::new(keys.rev())
+                    found.reverse();
+                    Box::new(found.into_iter().flat_map(Iterator::rev))
                 } else {
-                    keys
+                    Box::new(found.into_iter().flatten())
                 }
             }
             Way::Index(def, fit) => {
                 let Some(entries) = state.ordered_entries(collection, def) else {
                     return Box::new(std::iter::empty());
                 };
-                let span = fit.span(filter);
+                let spans = fit.spans(filter).into_iter();
                 if descending {
-                    Box::new(entries.descending(span))
+                    let found = spans.rev().flat_map(|span| entries.descending(span));
+                    Box::new(found.map(Entry::key))
                 } else {
-                    Box::new(entries.ascending(&span))
+                    let found = spans.flat_map(|span| entries.ascending(&span));
+                    Box::new(found.map(Entry::key))
                 }
             }
         }
@@ -124,37 +192,13 @@ impl NativeState {
         self.ordered.get(collection)?.get(&index_name(def))
     }
 
-    /// The keys of a collection that `ranges` over `_key` leave.
-    fn key_range<'s, 'p>(
+    /// The keys of a collection between two bounds, the first of which is not
+    /// after the second.
+    fn key_range<'s>(
         &'s self,
         collection: &str,
-        ranges: impl Iterator<Item = &'p FieldPredicate>,
+        range: (Bound<&str>, Bound<&str>),
     ) -> Box<dyn DoubleEndedIterator<Item = &'s str> + 's> {
-        // With each bound whether it leaves the key itself out, or lets it in.
-        let mut from: Option<(&str, bool)> = None;
-        let mut to: Option<(&str, bool)> = None;
-        for predicate in ranges {
-            let key = predicate.value.as_str().unwrap_or_default();
-            match predicate.op {
-                PredicateOp::Gt => from = from.max(Some((key, true))),
-                PredicateOp::Ge => from = from.max(Some((key, false))),
-                op => {
-                    let bound = (key, op == PredicateOp::Le);
-                    to = Some(to.map_or(bound, |to| to.min(bound)));
-                }
-            }
-        }
-        if let (Some((first, without)), Some((last, with))) = (from, to)
-            && (first > last || first == last && (without || !with))
-        {
-            return Box::new(std::iter::empty());
-        }
-        let bound = |bound: Option<(&'p str, bool)>, left_out: bool| match bound {
-            None => Bound::Unbounded,
-            Some((key, flag)) if flag == left_out => Bound::Excluded(key),
-            Some((key, _)) => Bound::Included(key),
-        };
-        let range = (bound(from, true), bound(to, false));
         if let Some(keys) = self.keys.get(collection) {
             return Box::new(keys.range::<str, _>(range).map(String::as_str));
         }
@@ -165,16 +209,16 @@ impl NativeState {
     }
 }
 
-/// The documents of the ranges of a filter, when there are no more than
-/// `most` and an index names them; the narrowest ones. `Err` with the
-/// indexes to put in order first.
+/// The documents of the ranges of a filter, when an index names them and they
+/// come to no more than `most` with the ranges that rows ask for; the
+/// narrowest ones. `Err` with the indexes to put in order first.
 pub(super) fn by_range(
     state: &NativeState,
     collection: &str,
     predicates: &[FieldPredicate],
     most: usize,
 ) -> std::result::Result<Option<Candidates>, Vec<Wanted>> {
-    let ways = Way::all(state, collection, &compared(predicates), None);
+    let ways = Way::all(state, collection, &compared(predicates), Purpose::Range);
     let missing: Vec<Wanted> = ways
         .iter()
         .filter_map(|way| way.missing(state, collection))
@@ -184,7 +228,12 @@ pub(super) fn by_range(
     }
     let mut narrowest: Option<(Vec<&str>, &Way<'_>)> = None;
     for way in &ways {
-        let most = narrowest.as_ref().map_or(most, |(keys, _)| keys.len());
+        let Some(most) = most.checked_sub(way.lookups(predicates)) else {
+            continue;
+        };
+        let most = narrowest
+            .as_ref()
+            .map_or(most, |(keys, _)| keys.len().min(most));
         let keys = way.keys(state, collection, predicates, false);
         let keys: Vec<&str> = keys.take(most.saturating_add(1)).collect();
         if keys.len() < most || (keys.len() == most && narrowest.is_none()) {
@@ -198,6 +247,16 @@ pub(super) fn by_range(
             by: Some(way.by()),
         }
     }))
+}
+
+/// The index that the ranges of a filter would be read by.
+pub(super) fn range_index(
+    state: &NativeState,
+    collection: &str,
+    predicates: &[FieldPredicate],
+) -> Option<IndexLookup> {
+    let ways = Way::all(state, collection, &compared(predicates), Purpose::Range);
+    Way::best(ways).map(|way| way.by())
 }
 
 /// Whether a range is worth looking for beside an equality that names
@@ -221,7 +280,8 @@ impl NativeBackend {
         sort: Option<&SortOrder>,
     ) -> Result<Option<OrderedIndex>> {
         let state = self.read_state()?;
-        let ways = Way::all(&state, collection, &compared_fields(filter), sort);
+        let purpose = sort.map_or(Purpose::Range, Purpose::Sort);
+        let ways = Way::all(&state, collection, &compared_fields(filter), purpose);
         Ok(Way::best(ways).map(|way| OrderedIndex {
             by: way.by(),
             answers: way.answers(),
@@ -245,7 +305,7 @@ impl NativeBackend {
         loop {
             let documents = state.document_count(collection).unwrap_or(0);
             let most = lookup_allowance(documents);
-            let ways = Way::all(&state, collection, &compared, Some(sort));
+            let ways = Way::all(&state, collection, &compared, Purpose::Sort(sort));
             let Some(way) = Way::best(ways).filter(|_| limit <= most) else {
                 return Ok(None);
             };

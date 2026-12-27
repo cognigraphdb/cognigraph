@@ -4,7 +4,7 @@
 
 use cognigraph_core::{
     BatchOp, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexLookup, PredicateOp,
-    PredicateSet, SortOrder, lookup_allowance, project_fields, value_order,
+    PredicateSet, SortOrder, Summary, lookup_allowance, project_fields, value_order,
 };
 use serde_json::{Value, json};
 
@@ -195,7 +195,7 @@ fn the_rows_and_their_order_are_those_of_a_scan() {
 
 fn compare(mode: &str, backend: &NativeBackend) {
     const FIELDS: [&str; 7] = ["n", "g", "t", "p.q", "p", "u", "_key"];
-    const OPS: [PredicateOp; 7] = [
+    const OPS: [PredicateOp; 8] = [
         PredicateOp::Eq,
         PredicateOp::Eq,
         PredicateOp::Ne,
@@ -203,6 +203,7 @@ fn compare(mode: &str, backend: &NativeBackend) {
         PredicateOp::Le,
         PredicateOp::Gt,
         PredicateOp::Ge,
+        PredicateOp::Within,
     ];
     const SORTS: [&[&str]; 12] = [
         &["n"],
@@ -229,6 +230,7 @@ fn compare(mode: &str, backend: &NativeBackend) {
         backend.bulk_insert(collection, docs.collect()).unwrap();
     }
     let (mut read_in_order, mut by_range) = (0, 0);
+    let (mut by_ranges, mut summaries) = (0, 0);
     for round in 0..6 {
         for (collection, _) in layouts() {
             let rows = all(backend, collection);
@@ -241,12 +243,17 @@ fn compare(mode: &str, backend: &NativeBackend) {
                         let of_sort = random.below(2) == 0;
                         let fields = if of_sort { sorted_by } else { &FIELDS };
                         let field = *random.of(fields);
-                        let value = match field {
+                        let value = |random: &mut Random| match field {
                             "u" => json!(format!("u{}", random.below(300))),
                             "_key" => json!(format!("k{:03}", random.below(220))),
                             _ => random.of(&values).clone(),
                         };
-                        is(field, *random.of(&OPS), value)
+                        let op = *random.of(&OPS);
+                        let value = match op {
+                            PredicateOp::Within => ranges(&mut random, value),
+                            _ => value(&mut random),
+                        };
+                        is(field, op, value)
                     })
                     .collect();
                 let label = || format!("{mode}, round {round}, {collection}: {filter:?}");
@@ -256,6 +263,20 @@ fn compare(mode: &str, backend: &NativeBackend) {
                 let used = block(backend.filter_index(collection, &filter)).unwrap();
                 let equal = |p: &FieldPredicate| p.op == PredicateOp::Eq;
                 by_range += usize::from(used.is_some() && !filter.iter().any(equal));
+                let within = |p: &FieldPredicate| p.op == PredicateOp::Within;
+                by_ranges += usize::from(used.is_some() && filter.iter().all(within));
+
+                let field = path(random.of(&FIELDS));
+                let wanted = [Summary::Min(field.clone()), Summary::Max(field)];
+                for wanted in wanted.iter().chain(&[Summary::Count]) {
+                    let asked = std::slice::from_ref(wanted);
+                    let told = block(backend.summarize(collection, &filter, asked)).unwrap();
+                    if let Some(told) = told {
+                        let expected = summed_up(&expected, wanted);
+                        assert_eq!(told[0].value, expected, "{} {wanted:?}", label());
+                        summaries += usize::from(filter.iter().any(within));
+                    }
+                }
 
                 let limit = 1 + random.below(30);
                 let found = sorted(backend, collection, &filter, &sort, limit);
@@ -271,6 +292,75 @@ fn compare(mode: &str, backend: &NativeBackend) {
     }
     assert!(read_in_order > 150, "{mode}: {read_in_order}");
     assert!(by_range > 50, "{mode}: {by_range}");
+    assert!(by_ranges > 15, "{mode}: {by_ranges}");
+    assert!(summaries > 50, "{mode}: {summaries}");
+}
+
+/// Several ranges of an index or of the keys are read from either end, and
+/// the first or the last of them may have no document.
+#[test]
+fn ranges_are_read_from_either_end() {
+    let backend = NativeBackend::new();
+    block(backend.ensure_collection("c", CollectionType::Document)).unwrap();
+    block(backend.ensure_index("c", &index(&["n"], false, false))).unwrap();
+    let docs = (0..200).map(|n| json!({"_key": format!("k{n:03}"), "n": n}));
+    backend.bulk_insert("c", docs.collect()).unwrap();
+    let numbers = json!([{">=": -9, "<": 0}, {">=": 10, "<": 12}, {">": 50, "<=": 52}, {">": 900}]);
+    let keys =
+        json!([{"<": "a"}, {">=": "k010", "<": "k012"}, {">": "k050", "<=": "k052"}, {">": "z"}]);
+    for (field, ranges) in [("n", numbers), ("_key", keys)] {
+        let filter = [is(field, PredicateOp::Within, ranges)];
+        for (descending, expected) in [(false, [10, 11, 51]), (true, [52, 51, 11])] {
+            let (first, _) = sorted(&backend, "c", &filter, &by(&[field], descending), 3).unwrap();
+            let first: Vec<_> = first.iter().map(|doc| doc["n"].clone()).collect();
+            assert_eq!(json!(first), json!(expected), "{field}, {descending}");
+        }
+        let asked = [
+            Summary::Min(path(field)),
+            Summary::Max(path(field)),
+            Summary::Count,
+        ];
+        let told = block(backend.summarize("c", &filter, &asked))
+            .unwrap()
+            .unwrap();
+        let ends = match field {
+            "n" => [json!(10), json!(52)],
+            _ => [json!("k010"), json!("k052")],
+        };
+        let told: Vec<_> = told.into_iter().map(|told| told.value).collect();
+        assert_eq!(told, [&ends[..], &[json!(4)]].concat(), "{field}");
+    }
+}
+
+/// Up to four ranges, reversed and overlapping ones among them.
+fn ranges(random: &mut Random, value: impl Fn(&mut Random) -> Value) -> Value {
+    let ranges = (0..random.below(5)).map(|_| {
+        let (low, high) = (value(random), value(random));
+        let above = *random.of(&[">", ">="]);
+        let below = *random.of(&["<", "<="]);
+        match random.below(6) {
+            0 => json!({ above: low }),
+            1 => json!({ below: high }),
+            _ => json!({ above: low, below: high }),
+        }
+    });
+    ranges.collect()
+}
+
+/// What a result over these documents, in the order of their keys, is.
+fn summed_up(rows: &[Value], wanted: &Summary) -> Value {
+    let (field, better) = match wanted {
+        Summary::Count => return json!(rows.len()),
+        Summary::Min(field) => (field, std::cmp::Ordering::Less),
+        Summary::Max(field) => (field, std::cmp::Ordering::Greater),
+    };
+    let values = rows.iter().map(|row| at(row, field));
+    let values = values.filter(|value| !value.is_null());
+    let best = values.reduce(|best, next| {
+        let is_better = value_order(next, best) == better;
+        if is_better { next } else { best }
+    });
+    best.cloned().unwrap_or(Value::Null)
 }
 
 /// One write of every kind.
@@ -577,7 +667,7 @@ fn a_range_reads_the_documents_it_names_or_the_collection() {
             (vec![is("number", Lt, json!(9))], Some("number"), 9),
             (vec![is("_key", Ge, json!("o990"))], Some("primary"), 10),
             (vec![is("_key", Ge, json!("o100"))], None, 900),
-            (vec![is("_key", Gt, json!(5))], None, 0),
+            (vec![is("_key", Gt, json!(5))], Some("primary"), 0),
             (
                 vec![is("customer", Eq, json!("c3")), is("total", Lt, json!(10))],
                 Some("customer_total"),

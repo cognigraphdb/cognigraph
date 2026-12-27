@@ -93,6 +93,18 @@ async fn a_traversal_gives_the_rows_of_the_same_query() {
                 "{ edge_collection = 'knows', min_depth = 0, max_depth = 0 }",
                 "0..0 OUTBOUND 'people/a' knows",
             ),
+            (
+                "{ edge_collections = { 'knows', { edge_collection = 'works_at', direction = 'any' } }, target_vertex = 'people/d' }",
+                "1..100 OUTBOUND 'people/a' TO 'people/d' knows, ANY works_at",
+            ),
+            (
+                "{ edge_collection = 'knows', target_vertex = 'people/d', prefer = 'score', max_depth = 5, path_decay = 0.8 }",
+                "1..5 OUTBOUND 'people/a' TO 'people/d' knows OPTIONS { prefer: \"score\" }",
+            ),
+            (
+                "{ edge_collection = 'knows', target_vertex = 'people/a', prefer = 'steps', min_depth = 0 }",
+                "0..100 OUTBOUND 'people/a' TO 'people/a' knows OPTIONS { prefer: \"steps\" }",
+            ),
         ] {
             let query = query.replace('\'', "\"");
             let script = format!(
@@ -170,5 +182,53 @@ async fn neighbors_are_read_page_by_page() {
         let seen = host.answer(script).await;
         assert_eq!(seen[0].as_array().unwrap().len(), 25, "{mode}");
         assert_eq!(seen[0], seen[1], "{mode}");
+    }
+}
+
+/// A line of twelve steps from `people/a`, and a shorter way to its third
+/// vertex that is worth less.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_target_gives_the_one_shortest_path() {
+    let folder = Folder::new();
+    for (mode, store) in stores(&folder) {
+        let host = Host::on(store);
+        seed(&host).await;
+        let steps = (0..12).map(|n| (n, n + 1, 1.0)).chain([(0, 3, 0.3)]);
+        for (from, to, confidence) in steps {
+            let edge = json!({"_from": format!("line/{from}"), "_to": format!("line/{to}"), "confidence": confidence});
+            host.store.create_edge("steps", edge).await.unwrap();
+        }
+        let script = r#"
+            local function depths(target, options)
+                options.target_vertex, options.edge_collection = target, "steps"
+                local found = {}
+                for i, path in ipairs(graph.traverse("line/0", options)) do found[i] = path.depth end
+                return found
+            end
+            return {
+                far = depths("line/12", {}),
+                near = depths("line/3", {}),
+                best = depths("line/3", { prefer = "score" }),
+                short = depths("line/12", { max_depth = 9 }),
+                gone = depths("line/x", {}),
+                back = depths("line/12", { direction = "inbound" }),
+                start = depths("line/0", { min_depth = 0, max_depth = 0 }),
+            }"#;
+        let seen = host.answer(script).await;
+        for (name, wanted) in [
+            ("far", json!([10])),
+            ("near", json!([1])),
+            ("best", json!([3])),
+            ("short", json!([])),
+            ("gone", json!([])),
+            ("back", json!([])),
+            ("start", json!([0])),
+        ] {
+            // An empty table is written as an object.
+            let found = &seen[name];
+            let empty = found.as_object().is_some_and(|table| table.is_empty());
+            let found = if empty { &json!([]) } else { found };
+            assert_eq!(*found, wanted, "{mode} {name}");
+        }
     }
 }

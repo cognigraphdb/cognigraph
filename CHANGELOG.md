@@ -3,6 +3,35 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.16.1 - 2026-12-27
+
+The first published release since 2.15.0. It contains 2.16.0, which has no images.
+
+- Dependencies: `tokio` 1.55.1 and `flate2` 1.2.0, and two packages that only the build uses.
+- A test read the names of a tenant's files while the text index was still being saved, and
+  failed on a busy machine. It now waits for the save.
+
+## v2.16.0 - 2026-12-26
+
+Shortest paths, and queries that read less. Nothing is breaking and stores need no
+migration.
+
+- **Shortest path.** A traversal can name its target:
+  `FOR v, e, p IN 1..100 OUTBOUND @a TO @b knows` returns the one path with the fewest
+  edges, or with `OPTIONS { prefer: "score" }` the one with the highest score. It looks up
+  to 100 steps far and reads only the documents on the path. No row means that there is no
+  path; a search that gives up is an error. Over HTTP and in Lua the options are
+  `target_vertex` and `prefer`.
+- `MIN`, `MAX` and `COUNT` over a whole collection, a range or an equality are answered from
+  the indexes without reading documents. Counting a collection needs no index. `EXPLAIN`
+  shows it as `aggregates`.
+- A join on a range, such as `o.total >= c.low AND o.total < c.high`, reads only the documents
+  within the ranges and uses an index on the field. `EXPLAIN ANALYZE` shows it as
+  `join_ranges`.
+- Fixed: a join on `==` no longer fails for a row that an earlier condition of the same
+  `FILTER` leaves out.
+- Dependencies: `curve25519-dalek` 5.1.1, `async-trait` 0.1.95 and `proc-macro2` 1.0.112.
+
 ## v2.15.0 - 2026-12-26
 
 Vector search with a filter on paged storage. Nothing is breaking and stores need no

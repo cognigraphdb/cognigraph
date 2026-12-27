@@ -64,6 +64,11 @@ async fn what_cannot_be_part_of_one() {
             unseen,
         ),
         (
+            format!(r#"{write} graph.query("FOR d IN v COLLECT WITH COUNT INTO n RETURN n")"#),
+            "validation_error",
+            unseen,
+        ),
+        (
             format!(r#"{write} graph.text_search("v", "x", {{ fields = {{ "n" }} }})"#),
             "validation_error",
             unseen,

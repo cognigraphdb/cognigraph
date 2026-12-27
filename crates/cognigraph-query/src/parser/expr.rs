@@ -399,5 +399,6 @@ pub(super) fn is_fixed(rule: Rule) -> bool {
             | Rule::kw_limit
             | Rule::kw_return
             | Rule::kw_sort
+            | Rule::kw_to
     )
 }

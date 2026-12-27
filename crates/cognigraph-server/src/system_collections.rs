@@ -21,10 +21,12 @@ use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
     FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
-    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath,
+    SearchHit, SortOrder, SortedDocuments, Summarized, Summary, TraversalOpts, TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+
+mod ends;
 
 // Managed collections are the semantic authority and deterministically
 // derived graph collections. They deliberately remain ordinary
@@ -549,6 +551,9 @@ impl GraphBackend for GuardedBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         deny_system_vertex(start_vertex)?;
+        if let Some(target) = &opts.target {
+            deny_system_vertex(&target.vertex)?;
+        }
         for edges in &opts.edges {
             deny_system_collection(&edges.collection)?;
         }
@@ -724,6 +729,35 @@ impl GraphBackend for GuardedBackend {
         Ok(found)
     }
 
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err()
+            || ends::asks_for_an_end(wanted)
+            || filter.iter().any(|c| ends::needs_the_edges(&c.path, c.op))
+        {
+            return Ok(None);
+        }
+        self.inner.summary_indexes(collection, filter, wanted).await
+    }
+
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        deny_system_collection(collection)?;
+        if ends::tells_of_an_end(predicates, wanted) {
+            return Ok(None);
+        }
+        self.inner.summarize(collection, predicates, wanted).await
+    }
+
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
         // A hidden collection has no size to tell.
         if deny_system_collection(collection).is_err() {
@@ -762,6 +796,8 @@ impl GraphBackend for GuardedBackend {
 
 #[cfg(test)]
 mod access_path_tests;
+#[cfg(test)]
+mod path_target_tests;
 
 #[cfg(test)]
 mod tests {
@@ -951,6 +987,7 @@ mod tests {
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
+                target: None,
             }
         }
         assert_forbidden(backend.traverse("_users/admin", &opts("rels")).await);
@@ -1379,6 +1416,7 @@ mod tests {
                         min_confidence: None,
                         path_decay: 0.8,
                         unique_vertices: Default::default(),
+                        target: None,
                     },
                 )
                 .await,

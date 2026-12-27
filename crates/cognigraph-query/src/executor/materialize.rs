@@ -16,19 +16,20 @@ use crate::ast::{LimitClause, ObjectField};
 use crate::comparison::resolve_predicates;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
-use cognigraph_core::{GraphBackend, VectorSearchOpts};
+use cognigraph_core::{GraphBackend, Summary, VectorSearchOpts};
 
 use super::backend_execution_error;
-use super::eval::eval_expr;
 use super::join_values::{Scope, join_keys};
 use super::join_walk::narrow;
 use super::pushdown::{
     analyze_scan, resolve_push_number, traversal_min_confidence, vector_threshold,
 };
 use super::run::{Materialized, RunCx, SiteFilter, SiteRows, count_op_sites, deferred_split};
+use super::summary;
 use super::text_source::TextSource;
 use super::top_k::top_k;
-use super::traversal::{self, is_correlated_start, start_id};
+use super::traversal;
+use super::traversal_ends::{EndIds, Route, is_correlated};
 use super::vector_source::VectorSource;
 use super::{BindVars, Env, ExecutionError, InMemoryDataset, validation};
 
@@ -153,42 +154,37 @@ impl Reading<'_, '_> {
                         PlanSource::Traversal {
                             edge_var,
                             path_var,
-                            start,
-                            min_depth,
-                            max_depth,
+                            ends,
                             ..
                         } => {
                             let fetch_started = std::time::Instant::now();
-                            let min_confidence = if *min_depth == 1 && *max_depth == 1 {
-                                match traversal_min_confidence(plan, edge_var) {
-                                    Some(value) => resolve_push_number(&value, cx.bind_vars)?,
-                                    None => None,
-                                }
-                            } else {
-                                None
+                            let min_confidence = match traversal_min_confidence(plan, source) {
+                                Some(value) => resolve_push_number(&value, cx.bind_vars)?,
+                                None => None,
                             };
-                            let opts = traversal::opts(source, min_confidence, cx.bind_vars)?;
-                            // A start that reads the enclosing row has no value yet
+                            let route = Route::new(source, min_confidence, cx.bind_vars)?;
+                            // An end that reads the enclosing row has no value yet
                             // — it is resolved per row during the run (D2).
-                            if is_correlated_start(start) {
+                            if is_correlated(ends) {
+                                EndIds::check_constant(ends, &cx.eval())?;
                                 self.sites.insert(
                                     this_site,
                                     SiteRows::CorrelatedTraversal {
-                                        opts,
+                                        route,
                                         bind_edge: !is_synthetic_var(edge_var),
                                         bind_path: !is_synthetic_var(path_var),
                                     },
                                 );
                                 continue;
                             }
-                            let start_vertex =
-                                start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
+                            let ends = EndIds::fixed(ends, &cx.eval())?;
                             cx.begin_source_read(None)?;
+                            ends.charge_search(cx)?;
                             let paths = backend
-                                .traverse(&start_vertex, &opts)
+                                .traverse(&ends.start, &route.between(&ends))
                                 .await
                                 .map_err(backend_execution_error)?;
-                            cx.charge(paths.len())?;
+                            ends.charge_paths(paths.len(), cx)?;
                             cx.record_site(
                                 this_site,
                                 paths.len(),
@@ -261,6 +257,24 @@ impl Reading<'_, '_> {
         let fetch_limit = pushdown.fetch_limit.as_ref().map(fetch_len).transpose()?;
         let mut predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
             .map_err(ExecutionError::BindVariableNotFound)?;
+        if let Some(asked) = summary::asked(plan, var, &pushdown) {
+            cx.begin_source_read(None)?;
+            let started = std::time::Instant::now();
+            let wanted: Vec<Summary> = asked.iter().map(|(_, wanted)| wanted.clone()).collect();
+            let found = backend.summarize(collection, &predicates, &wanted).await;
+            if let Some(found) = found.map_err(backend_execution_error)? {
+                let fetch_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let (values, by) = found.into_iter().map(|f| (f.value, f.by)).unzip();
+                cx.record_site(site, 0, fetch_ms);
+                let filter = SiteFilter {
+                    predicates,
+                    known: summary::named(asked, by),
+                    ..SiteFilter::default()
+                };
+                cx.record_filter(site, filter);
+                return keep_site(cx, self.sites, site, SiteRows::Summary(Arc::new(values)));
+            }
+        }
         // The values are held until the documents are read.
         let mark = cx.memory.mark();
         let keys = join_keys(var, scope);
@@ -321,6 +335,7 @@ impl Reading<'_, '_> {
                 predicates,
                 joined: joined_keys,
                 in_order,
+                known: Vec::new(),
             },
         );
         keep_site(cx, self.sites, site, SiteRows::Docs(rows))
@@ -419,23 +434,26 @@ fn materialize_memory_plan(
                     PlanSource::Traversal {
                         edge_var,
                         path_var,
-                        start,
+                        ends,
                         ..
                     } => {
-                        let opts = traversal::opts(source, None, cx.bind_vars)?;
-                        if is_correlated_start(start) {
+                        let route = Route::new(source, None, cx.bind_vars)?;
+                        if is_correlated(ends) {
+                            EndIds::check_constant(ends, &cx.eval())?;
                             sites.insert(
                                 this_site,
                                 SiteRows::CorrelatedTraversal {
-                                    opts,
+                                    route,
                                     bind_edge: !is_synthetic_var(edge_var),
                                     bind_path: !is_synthetic_var(path_var),
                                 },
                             );
                             continue;
                         }
-                        let start = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
-                        let envs: Vec<Env> = traversal::hits(dataset, &start, &opts)?
+                        let ends = EndIds::fixed(ends, &cx.eval())?;
+                        ends.charge_search(cx)?;
+                        let opts = route.between(&ends);
+                        let envs: Vec<Env> = traversal::hits(dataset, &ends.start, &opts)?
                             .into_iter()
                             .map(|hit| {
                                 [
@@ -451,7 +469,7 @@ fn materialize_memory_plan(
                                 .collect()
                             })
                             .collect();
-                        cx.charge(envs.len())?;
+                        ends.charge_paths(envs.len(), cx)?;
                         cx.record_site(this_site, envs.len(), 0.0);
                         keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }

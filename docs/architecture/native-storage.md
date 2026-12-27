@@ -467,6 +467,18 @@ the walk keeps one path to it: the first one found, replaced by another of the
 same length whose confidences multiply to more. That is settled from the index,
 so only the edges of kept paths are read as evidence.
 
+A traversal with a target is a search on the same index. For the fewest edges
+it walks whole levels from both ends, always from the end with fewer edges to
+look at, until the two meet. The edges between the levels are kept on the way,
+and those on a shortest path are followed once more in the order of an ordinary
+walk, which chooses between paths of the same length. For the best score it finds that
+path first: without one there is no path at all, and nothing worth less has to be
+followed. Then it walks level by level from the start and follows a vertex again
+only when more edges reach it with a better score. Edges and vertices are read for
+the path that was found and for nothing else. A search counts the edges it is about
+to look at and the lists of edges it looks up, one for each vertex, collection and
+direction, and stops at 250,000: in resident mode a write waits until it is done.
+
 A traversal shows one state of the store: its indexes, its edges and its
 vertices are of one moment, so a batch is seen whole or not at all, also when it
 changes several collections. The two storage modes get there differently:
@@ -564,6 +576,22 @@ for; from the end for `DESC`, though documents with equal values are taken in
 key order there too. Such a read costs more per document than a scan does, so
 it is not begun, or is given up part of the way, when it is plain that a scan
 costs less (`give_up` in `ordered_read.rs`).
+
+A join on bounds asks for the documents within any of several ranges of a
+field (`PredicateOp::Within`, `ValueRanges` in `cognigraph-core`). The ranges
+are sorted and those that overlap or touch are joined, so the spans of an
+index never share an entry and are read one after the other. Each range counts
+as one document read when a scan is weighed against the index.
+
+`MIN`, `MAX` and `COUNT` over all the documents of a filter (`summarize`,
+`summary.rs`) need no document when an index has exactly those: the count is
+the size of the collection, of the entries for `==`, of a span of the ordered
+ones or of a vertex's edge list, and the least and greatest value are the first
+and last ordered entries that are not `null`. All results of one query are taken
+under one read lock, so they belong together. Nothing tests a document
+afterwards, so an index that answers only a part of the filter is not used, and
+the caller reads the documents as before.
+
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.

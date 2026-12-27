@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use cognigraph_core::{FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp, SortOrder};
+use cognigraph_core::{
+    FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp, SortOrder, Summary,
+};
 use cognigraph_native::NativeBackend;
 use serde_json::{Value, json};
 
@@ -106,6 +108,9 @@ async fn each_tenant_answers_for_its_own_documents() {
         let (told, first) = in_order(&scoped, &last).await;
         assert_eq!(told.as_deref(), expected, "{tenant}");
         assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
+        let greatest = indexed.then(|| json!("1@x"));
+        let known = summaries(&scoped).await;
+        assert_eq!(known, (indexed, Some(documents), greatest.clone()));
         // The router, inside the tenant's scope.
         CURRENT_TENANT
             .scope(tenant.to_string(), async {
@@ -113,6 +118,8 @@ async fn each_tenant_answers_for_its_own_documents() {
                 assert_eq!(count, Some(documents), "{tenant}");
                 let by = routed.filter_index("users", &filter).await.unwrap();
                 assert_eq!(by.as_ref().map(|by| by.index.as_str()), expected);
+                let known = summaries(routed.as_ref()).await;
+                assert_eq!(known, (indexed, Some(documents), greatest));
                 let (told, first) = in_order(routed.as_ref(), &last).await;
                 assert_eq!(told.as_deref(), expected, "{tenant}");
                 assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
@@ -134,4 +141,18 @@ async fn in_order(backend: &dyn GraphBackend, sort: &SortOrder) -> (Option<Strin
         .unwrap();
     let first = found.map(|mut found| found.documents[0]["email"].take());
     (told.map(|told| told.by.index), first)
+}
+
+/// Whether the greatest address can be known from an index, how many users
+/// there are, and that address.
+async fn summaries(backend: &dyn GraphBackend) -> (bool, Option<usize>, Option<Value>) {
+    let greatest = [Summary::Max(vec!["email".into()])];
+    let by = backend.summary_indexes("users", &[], &greatest).await;
+    let one = async |wanted: &[Summary]| {
+        let told = backend.summarize("users", &[], wanted).await.unwrap();
+        told.map(|mut told| told[0].value.take())
+    };
+    let count = one(&[Summary::Count]).await;
+    let count = count.map(|count| count.as_u64().unwrap() as usize);
+    (by.unwrap().is_some(), count, one(&greatest).await)
 }

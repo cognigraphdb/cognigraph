@@ -1,7 +1,7 @@
 //! Pushdown analysis: what of a plan the backend can apply while it reads a
 //! source. Shared by materialization and EXPLAIN.
 
-use crate::ast::{Expr, LimitClause, MutationClause, SortClause, SortDirection};
+use crate::ast::{Ends, Expr, LimitClause, MutationClause, SortClause, SortDirection};
 use crate::comparison::{PushPredicate, PushValue, as_push_predicate, push_conjuncts, var_path};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use cognigraph_core::{PredicateOp, SortOrder};
@@ -114,8 +114,22 @@ pub(super) fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
 /// A `edge_var.confidence >= x` conjunct, pushable as the traversal's
 /// min_confidence ONLY for exact depth 1..1: at deeper ranges, pruning
 /// during expansion also removes paths THROUGH weak edges, which a
-/// post-FILTER does not — different semantics, so no general push.
-pub(super) fn traversal_min_confidence(plan: &LogicalPlan, edge_var: &str) -> Option<PushValue> {
+/// post-FILTER does not — different semantics, so no general push. Not with a
+/// target either: the search would take another edge than the one filtered.
+pub(super) fn traversal_min_confidence(
+    plan: &LogicalPlan,
+    source: &PlanSource,
+) -> Option<PushValue> {
+    let PlanSource::Traversal {
+        edge_var,
+        min_depth: 1,
+        max_depth: 1,
+        ends: Ends { target: None, .. },
+        ..
+    } = source
+    else {
+        return None;
+    };
     for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(value) = confidence_conjunct(filter, edge_var)
@@ -177,7 +191,10 @@ fn collect_plan_attrs(
                     collect_attrs(query, var, attrs, whole);
                     collect_attrs(fields, var, attrs, whole);
                 }
-                PlanSource::Traversal { start, .. } => collect_attrs(start, var, attrs, whole),
+                PlanSource::Traversal { ends, .. } => {
+                    ends.exprs()
+                        .for_each(|end| collect_attrs(end, var, attrs, whole));
+                }
                 _ => {}
             },
             PlanOp::Let(let_clause) => collect_attrs(&let_clause.expr, var, attrs, whole),

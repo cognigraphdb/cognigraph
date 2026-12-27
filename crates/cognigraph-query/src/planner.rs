@@ -127,7 +127,8 @@ pub enum PlanSource {
         path_var: String,
         min_depth: u32,
         max_depth: u32,
-        start: Expr,
+        #[serde(flatten)]
+        ends: Ends,
         edges: Vec<EdgeSource>,
         options: Vec<ObjectField>,
     },
@@ -372,9 +373,12 @@ fn op_reads_into(op: &PlanOp, out: &mut BTreeSet<String>) {
             PlanSource::VarRef(name) => {
                 out.insert(name.clone());
             }
-            PlanSource::Expression(expr)
-            | PlanSource::Traversal { start: expr, .. }
-            | PlanSource::VectorSearch { vector: expr, .. } => expr_reads_into(expr, out),
+            PlanSource::Expression(expr) | PlanSource::VectorSearch { vector: expr, .. } => {
+                expr_reads_into(expr, out)
+            }
+            PlanSource::Traversal { ends, .. } => {
+                ends.exprs().for_each(|end| expr_reads_into(end, out));
+            }
             PlanSource::TextSearch { query, fields, .. } => {
                 expr_reads_into(query, out);
                 expr_reads_into(fields, out);
@@ -468,7 +472,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
             path_var,
             min_depth,
             max_depth,
-            start,
+            ends,
             edges,
             options,
         } => {
@@ -482,7 +486,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
                     path_var: path_var.clone(),
                     min_depth: *min_depth,
                     max_depth: *max_depth,
-                    start: start.clone(),
+                    ends: ends.clone(),
                     edges: edges.clone(),
                     options: options.clone(),
                 },
@@ -528,10 +532,11 @@ fn free_var_roots(query: &Query) -> BTreeSet<String> {
                 vertex_var,
                 edge_var,
                 path_var,
-                start,
+                ends,
                 ..
             }) => {
-                collect_free(start, &bound, &mut free);
+                ends.exprs()
+                    .for_each(|end| collect_free(end, &bound, &mut free));
                 bound.insert(vertex_var.clone());
                 bound.insert(edge_var.clone());
                 bound.insert(path_var.clone());

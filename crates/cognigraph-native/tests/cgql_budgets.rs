@@ -123,8 +123,18 @@ async fn a_nested_for_is_charged_for_every_row_it_produces() {
     row_boundary(
         &backend,
         "FOR a IN c FILTER a.n < 2 \
-         LET inner = (FOR b IN c FILTER b.n >= a.n RETURN 1) RETURN LENGTH(inner)",
+         LET inner = (FOR b IN c FILTER b.n + a.n >= 0 RETURN 1) RETURN LENGTH(inner)",
         602,
+        2,
+    )
+    .await;
+    // A row that gives a bound is paired with the documents within it: 300
+    // and 299.
+    row_boundary(
+        &backend,
+        "FOR a IN c FILTER a.n < 2 \
+         LET inner = (FOR b IN c FILTER b.n >= a.n RETURN 1) RETURN LENGTH(inner)",
+        601,
         2,
     )
     .await;

@@ -7,5 +7,6 @@ mod meddler;
 mod one_row;
 mod parallel;
 mod several_rows;
+mod shortest_path;
 mod sources;
 mod upsert;

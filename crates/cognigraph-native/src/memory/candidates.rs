@@ -23,14 +23,14 @@ use super::lookup_keys::{
     MAX_LOOKUP_KEYS, compared_values, equal_value_keys, names_field, value_keys,
 };
 use super::ordered::{Ordered, Values};
-use super::ordered_read::{by_range, may_be_narrower};
+use super::ordered_read::{by_range, may_be_narrower, range_index};
 use super::{NativeBackend, NativeState};
 use crate::row_form::Form;
 
 /// The name reported for a lookup by `_key`.
 pub(super) const PRIMARY: &str = "primary";
 /// The name reported for a lookup of edges by the vertex at one end.
-const ADJACENCY: &str = "adjacency";
+pub(super) const ADJACENCY: &str = "adjacency";
 
 /// The documents that can match a filter.
 pub(super) struct Candidates {
@@ -49,7 +49,7 @@ enum Named {
 }
 
 /// Entries to build before an index can answer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Wanted {
     /// Those `==` is looked up in.
     Equal(IndexDef),
@@ -76,7 +76,7 @@ pub(super) fn is_key(path: &[String]) -> bool {
 }
 
 /// Whether a path is an end of an edge, and if so whether edges leave it.
-fn endpoint(path: &[String]) -> Option<bool> {
+pub(super) fn endpoint(path: &[String]) -> Option<bool> {
     match path {
         [end] if end == "_from" => Some(true),
         [end] if end == "_to" => Some(false),
@@ -350,16 +350,20 @@ fn named(
     let Some(documents) = state.document_count(collection) else {
         return Named::Scan;
     };
-    // Nothing is in an empty list.
-    let empty = predicates
-        .iter()
-        .find(|p| p.op == PredicateOp::In && p.value.as_array().is_some_and(Vec::is_empty));
+    // Nothing is in an empty list, nor within no range.
+    let empty = predicates.iter().find(|p| {
+        matches!(p.op, PredicateOp::In | PredicateOp::Within)
+            && p.value.as_array().is_some_and(Vec::is_empty)
+    });
     if let Some(p) = empty {
-        let index = equality_index(state, collection, &p.path, None);
-        return Named::Found(Candidates {
-            keys: Vec::new(),
-            by: index.map(|index| lookup(&index, &p.path)),
-        });
+        let by = if p.op == PredicateOp::In {
+            let index = equality_index(state, collection, &p.path, None);
+            index.map(|index| lookup(&index, &p.path))
+        } else {
+            range_index(state, collection, predicates)
+        };
+        let keys = Vec::new();
+        return Named::Found(Candidates { keys, by });
     }
     if let Some(edges) = adjacency.and_then(|index| ends.at_one(index)) {
         return Named::Found(edges);

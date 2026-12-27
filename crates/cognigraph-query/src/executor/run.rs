@@ -14,9 +14,11 @@ use serde_json::Value;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::eval::eval_expr;
-use super::join_index::JoinIndex;
+use super::join_pairs::{Found, JoinHint, SiteIndex};
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_projection, apply_sort_limit, collect_rows};
+use super::summary;
+use super::traversal_ends::{EndIds, Route};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
@@ -30,8 +32,8 @@ pub(super) enum SiteRows {
     /// charged when they were fetched; the rows that point at them are
     /// charged for the binding only.
     SharedDocs(Vec<Arc<Value>>),
-    /// The same documents plus a hash index on ONE attribute path, built the
-    /// first time a correlated equality filters this site.
+    /// The same documents plus an index on ONE attribute path, built the
+    /// first time a condition ties them to a row.
     ///
     /// A correlated subquery re-runs its body per outer row against a site that
     /// was materialized once. Without this, each outer row expanded every
@@ -39,15 +41,18 @@ pub(super) enum SiteRows {
     /// them — O(outer x site) environment clones. Grouping once turns the
     /// per-row cost into a hash lookup.
     ///
-    /// Keys of every type are looked up; see [`JoinIndex`].
+    /// Keys of every type are looked up; see [`super::join_pairs`].
     IndexedDocs {
         docs: Vec<Arc<Value>>,
-        index: JoinIndex,
+        index: SiteIndex,
     },
     /// Search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
     Envs(Vec<Env>),
-    /// A traversal whose start depends on the enclosing row (D2), so it cannot
+    /// No documents: the results of the COLLECT that they were wanted for, in
+    /// the order of [`super::summary::asked`].
+    Summary(Arc<Vec<Value>>),
+    /// A traversal with an end that depends on the enclosing row (D2), so it cannot
     /// be materialized before the run. The site carries only its parameters;
     /// the rows are resolved per outer row against a `TraversalSource`.
     ///
@@ -55,7 +60,7 @@ pub(super) enum SiteRows {
     /// path value is a whole serialized path per hit, so not building one that
     /// nothing can read is worth the flag.
     CorrelatedTraversal {
-        opts: cognigraph_core::TraversalOpts,
+        route: Route,
         bind_edge: bool,
         bind_path: bool,
     },
@@ -88,7 +93,7 @@ pub(super) fn hits_weight(hits: &[TraversalHit], bind_edge: bool, bind_path: boo
         .fold(0u64, |total, value| total.saturating_add(weight(value)))
 }
 
-/// Resolves a correlated traversal for one start vertex.
+/// Resolves a correlated traversal for the ends it has in one row.
 ///
 /// The in-memory engine answers immediately (it holds the whole dataset). The
 /// backend engine cannot — `traverse` is async and row evaluation is not — so it
@@ -98,10 +103,10 @@ pub(super) trait TraversalSource: Send + Sync {
     fn get(
         &self,
         site: usize,
-        start: &str,
-        opts: &cognigraph_core::TraversalOpts,
+        ends: &EndIds,
+        route: &Route,
     ) -> Result<Option<Arc<Vec<TraversalHit>>>, ExecutionError>;
-    fn miss(&self, _site: usize, _start: &str) {}
+    fn miss(&self, _site: usize, _ends: &EndIds) {}
     /// Whether the source keeps what it returns and has counted it against
     /// the memory budget. Rows are then charged for their bindings only.
     fn counts_hits(&self) -> bool {
@@ -124,7 +129,10 @@ fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Val
     }
     match materialized.get(&site)? {
         SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
-        SiteRows::Docs(_) | SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
+        SiteRows::Docs(_)
+        | SiteRows::Envs(_)
+        | SiteRows::Summary(_)
+        | SiteRows::CorrelatedTraversal { .. } => None,
     }
 }
 
@@ -159,6 +167,8 @@ pub(super) struct SiteFilter {
     pub joined: usize,
     /// The index that gave the first rows of a SORT, and the order.
     pub in_order: Option<(IndexLookup, SortOrder)>,
+    /// The results known without the documents, with their indexes.
+    pub known: Vec<(String, IndexLookup)>,
 }
 
 impl SiteFilter {
@@ -388,7 +398,8 @@ impl<'a> RunCx<'a> {
             SiteRows::Envs(envs) => envs
                 .iter()
                 .fold(0u64, |total, env| total.saturating_add(env_weight(env))),
-            SiteRows::CorrelatedTraversal { .. } => 0,
+            // Counted with the group that is made of it.
+            SiteRows::Summary(_) | SiteRows::CorrelatedTraversal { .. } => 0,
         };
         self.memory.retain(bytes)
     }
@@ -707,15 +718,22 @@ fn run_ops(
     single_pass: bool,
 ) -> Result<Vec<Env>, ExecutionError> {
     let mut rows = initial_rows;
+    // What the COLLECT will find of documents that were not read.
+    let mut known = None;
     for op in ops {
         cx.deadline.check()?;
         match op {
             PlanOp::For { var, source } => {
                 let this_site = *site;
                 *site += 1;
-                let hint = rows
-                    .first()
-                    .and_then(|row| correlated_eq_hint(plan, var, row));
+                if let Some(SiteRows::Summary(values)) = materialized.get(&this_site) {
+                    known = Some(Arc::clone(values));
+                    rows.clear();
+                    cx.record_stage(*stage, 0);
+                    *stage += 1;
+                    continue;
+                }
+                let hint = rows.first().and_then(|row| JoinHint::of(plan, var, row));
                 rows = expand_for(
                     var,
                     source,
@@ -725,7 +743,7 @@ fn run_ops(
                     cx,
                     ExpandOpts {
                         single_pass,
-                        correlated_eq: hint.as_ref(),
+                        hint: hint.as_ref(),
                     },
                 )?;
                 cx.record_stage(*stage, rows.len());
@@ -827,7 +845,10 @@ fn run_ops(
                 *stage += 1;
             }
             PlanOp::Collect(collect) => {
-                rows = collect_rows(collect, &rows, cx)?;
+                rows = match known.take() {
+                    Some(values) => vec![summary::group(collect, &values, cx)?],
+                    None => collect_rows(collect, &rows, cx)?,
+                };
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
             }
@@ -836,16 +857,16 @@ fn run_ops(
     Ok(rows)
 }
 
-/// Convert a scan site to `IndexedDocs` keyed by `path`, if it is not already.
+/// Convert a scan site to `IndexedDocs` for `hint`, if it is not already.
 fn index_site(
     materialized: &mut Materialized,
     site: usize,
-    path: &[String],
+    hint: &JoinHint<'_>,
     collection: &str,
     deadline: &Deadline,
 ) -> Result<(), ExecutionError> {
     if let Some(SiteRows::IndexedDocs { index, .. }) = materialized.get(&site)
-        && index.is_on(path)
+        && hint.is_on(index)
     {
         return Ok(());
     }
@@ -860,75 +881,15 @@ fn index_site(
             return Err(ExecutionError::CollectionNotFound(collection.to_string()));
         }
     };
-    let index = JoinIndex::build(&docs, path, deadline)?;
+    let index = hint.index(&docs, deadline)?;
     materialized.insert(site, SiteRows::IndexedDocs { docs, index });
     Ok(())
-}
-
-/// `var.path == <expr>` (either side) among this plan's filters, where `<expr>`
-/// does not itself reference `var` and reads only names the rows reaching this
-/// `FOR` already bind (`row` is one of them; they all bind the same names) —
-/// i.e. a value fixed by the enclosing row. A conjunct over a variable bound
-/// by a later `FOR` is not a hint here.
-///
-/// Restricted to a top-level conjunct so the surviving FILTER still applies the
-/// whole expression: the index only narrows candidates, it never decides.
-///
-/// The expression is the plan's own, not a copy: see [`super::eval::ListCache`].
-fn correlated_eq_hint<'p>(
-    plan: &'p LogicalPlan,
-    var: &str,
-    row: &Env,
-) -> Option<(Vec<String>, &'p crate::ast::Expr)> {
-    for op in plan.row_ops() {
-        if let PlanOp::Filter(filter) = op
-            && let Some(hint) = eq_conjunct(filter, var, row)
-        {
-            return Some(hint);
-        }
-    }
-    None
-}
-
-fn eq_conjunct<'p>(
-    expr: &'p crate::ast::Expr,
-    var: &str,
-    row: &Env,
-) -> Option<(Vec<String>, &'p crate::ast::Expr)> {
-    use crate::ast::{BinaryOp, Expr};
-    match expr {
-        Expr::Binary {
-            left,
-            op: BinaryOp::And,
-            right,
-        } => eq_conjunct(left, var, row).or_else(|| eq_conjunct(right, var, row)),
-        Expr::Binary {
-            left,
-            op: BinaryOp::Eq,
-            right,
-        } => scan_path(left, var)
-            .filter(|_| !mentions_var(right, var) && bound_in(right, row))
-            .map(|path| (path, right.as_ref()))
-            .or_else(|| {
-                scan_path(right, var)
-                    .filter(|_| !mentions_var(left, var) && bound_in(left, row))
-                    .map(|path| (path, left.as_ref()))
-            }),
-        _ => None,
-    }
-}
-
-fn scan_path(expr: &crate::ast::Expr, var: &str) -> Option<Vec<String>> {
-    let crate::ast::Expr::Identifier(parts) = expr else {
-        return None;
-    };
-    (parts.len() >= 2 && parts[0] == var).then(|| parts[1..].to_vec())
 }
 
 /// Whether every name `expr` reads is bound in `row`. Conservative like
 /// [`mentions_var`]: a subquery counts as unbound, and every variant is
 /// classified so none falls through.
-fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
+pub(super) fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
     use crate::ast::Expr;
     match expr {
         Expr::Identifier(parts) => parts.first().is_some_and(|p| row.contains_key(p)),
@@ -996,8 +957,8 @@ pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
 struct ExpandOpts<'a> {
     /// The site may be consumed by move (body runs exactly once).
     single_pass: bool,
-    /// `var.path == <row-fixed expr>` to serve from a hash index (D1b).
-    correlated_eq: Option<&'a (Vec<String>, &'a crate::ast::Expr)>,
+    /// What ties the documents of a scan to each row (D1b).
+    hint: Option<&'a JoinHint<'a>>,
 }
 
 /// Hold each value `env` owns by pointer, so the rows a `FOR` builds from it
@@ -1020,10 +981,7 @@ fn expand_for(
     cx: &RunCx<'_>,
     opts: ExpandOpts<'_>,
 ) -> Result<Vec<Env>, ExecutionError> {
-    let ExpandOpts {
-        single_pass,
-        correlated_eq,
-    } = opts;
+    let ExpandOpts { single_pass, hint } = opts;
     // Every source below copies the outer row into each row it produces.
     rows.iter_mut().for_each(share_row);
     match source {
@@ -1047,32 +1005,40 @@ fn expand_for(
                     })
                     .collect());
             }
-            // A correlated equality against this site: index it once, then
-            // serve each outer row by hash lookup instead of expanding the
-            // whole site and letting FILTER throw it away.
-            if let Some((path, expr)) = correlated_eq {
-                index_site(materialized, this_site, path, collection, &cx.deadline)?;
-                let Some(SiteRows::IndexedDocs { docs, index }) = materialized.get(&this_site)
+            // A condition ties this site to the row: index it once, then
+            // look up each outer row instead of expanding the whole site and
+            // letting FILTER throw it away.
+            if let Some(hint) = hint {
+                index_site(materialized, this_site, hint, collection, &cx.deadline)?;
+                let Some(SiteRows::IndexedDocs { docs, index }) = materialized.get_mut(&this_site)
                 else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
                 };
+                index.prepare(docs, rows.len(), &cx.deadline)?;
                 // Each row binds a pointer to a document the site holds.
                 let per_row = binding_weight(var);
                 let mut out = Vec::new();
                 let mut ticks = 0u32;
                 for env in &rows {
                     cx.deadline.check()?;
-                    let matches = index.candidates(&eval_expr(expr, env, &cx.eval())?);
-                    cx.charge_joined(
-                        env,
-                        matches.len(),
-                        per_row.saturating_mul(matches.len() as u64),
-                    )?;
-                    for &at in matches {
+                    let found = index.find(docs, hint, env, cx, &mut ticks)?;
+                    let count = match &found {
+                        Found::All => docs.len(),
+                        Found::These(places) => places.len(),
+                    };
+                    cx.charge_joined(env, count, per_row.saturating_mul(count as u64))?;
+                    let mut pair = |doc: &Arc<Value>| {
                         cx.deadline.check_every(&mut ticks)?;
                         let mut next = env.clone();
-                        next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[at])));
+                        next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
                         out.push(next);
+                        Ok::<(), ExecutionError>(())
+                    };
+                    match found {
+                        Found::All => docs.iter().try_for_each(&mut pair)?,
+                        Found::These(places) => {
+                            places.iter().try_for_each(|&at| pair(&docs[at]))?;
+                        }
                     }
                 }
                 return Ok(out);
@@ -1102,7 +1068,7 @@ fn expand_for(
         PlanSource::Traversal {
             edge_var,
             path_var,
-            start,
+            ends,
             ..
         } if matches!(
             materialized.get(&this_site),
@@ -1110,7 +1076,7 @@ fn expand_for(
         ) =>
         {
             let Some(SiteRows::CorrelatedTraversal {
-                opts,
+                route,
                 bind_edge,
                 bind_path,
             }) = materialized.get(&this_site)
@@ -1137,18 +1103,11 @@ fn expand_for(
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
-                // A start that is not an identifier string yields nothing for
-                // this row, rather than failing the query: on a real graph an
-                // edge endpoint can be absent, and one bad row should not take
-                // the whole result with it.
-                let Some(start_id) = eval_expr(start, env, &cx.eval())?
-                    .as_str()
-                    .map(str::to_string)
-                else {
+                let Some(ids) = EndIds::of_row(ends, env, &cx.eval())? else {
                     continue;
                 };
-                let Some(hits) = source.get(this_site, &start_id, opts)? else {
-                    source.miss(this_site, &start_id);
+                let Some(hits) = source.get(this_site, &ids, route)? else {
+                    source.miss(this_site, &ids);
                     continue;
                 };
                 cx.charge(hits.len())?;

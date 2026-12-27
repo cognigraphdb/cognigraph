@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::EdgeSource;
+use super::{EdgeSource, PathTarget};
 
 /// Direction for edge traversal
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +152,22 @@ pub fn traversal_budget_exceeded(
 
 /// What the caller of this traversal can still change to make it smaller.
 fn ways_to_shrink(opts: &TraversalOpts) -> String {
+    let mut ways = ways_to_follow_less(opts);
+    ways.push(match opts.min_confidence {
+        Some(_) => "raise the minimum confidence",
+        None => "set a minimum confidence",
+    });
+    if opts.unique_vertices == UniqueVertices::Path && opts.target.is_none() {
+        ways.push(
+            "return each vertex once, with `unique_vertices` set to \"global\" or in CGQL with \
+             `OPTIONS { uniqueVertices: \"global\" }`",
+        );
+    }
+    one_of(ways)
+}
+
+/// What the caller can change so that fewer edges are followed.
+pub(super) fn ways_to_follow_less(opts: &TraversalOpts) -> Vec<&'static str> {
     let mut ways = Vec::new();
     if opts.max_depth > 1 {
         ways.push("lower the depth");
@@ -162,16 +178,11 @@ fn ways_to_shrink(opts: &TraversalOpts) -> String {
     if opts.edges.iter().any(|e| e.direction == Direction::Any) {
         ways.push("follow one direction");
     }
-    ways.push(match opts.min_confidence {
-        Some(_) => "raise the minimum confidence",
-        None => "set a minimum confidence",
-    });
-    if opts.unique_vertices == UniqueVertices::Path {
-        ways.push(
-            "return each vertex once, with `unique_vertices` set to \"global\" or in CGQL with \
-             `OPTIONS { uniqueVertices: \"global\" }`",
-        );
-    }
+    ways
+}
+
+/// The ways as a sentence.
+pub(super) fn one_of(mut ways: Vec<&str>) -> String {
     let last = ways.pop().unwrap_or_default();
     if ways.is_empty() {
         last.to_string()
@@ -251,6 +262,12 @@ pub struct TraversalOpts {
     /// Whether a vertex is returned for every path to it or once.
     #[serde(default)]
     pub unique_vertices: UniqueVertices,
+
+    /// With a target the traversal returns the shortest path to it, or
+    /// nothing when there is none within the depths. `unique_vertices` then
+    /// says nothing.
+    #[serde(default)]
+    pub target: Option<PathTarget>,
 }
 
 fn default_max_depth() -> u32 {

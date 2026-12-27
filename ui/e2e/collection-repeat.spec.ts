@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.ts";
-import { expectRows, holdNext, inspector, row, search } from "./held-requests.ts";
+import { expectRows, holdNext, inspector, passOnce, row, search } from "./held-requests.ts";
 import { editor, goOffline, reconnect, setupReconnect, startDraft } from "./reconnect.ts";
 
 setupReconnect();
@@ -191,9 +191,14 @@ for (const timing of [
     await goOffline(page);
     expect((await request.delete(path, { headers: admin })).status()).toBe(200);
     const previous = await holdNext(page, "GET", path);
+    // More rows than the count make the console search again after 300 ms and
+    // read for itself that the document is gone. That search gets no answer:
+    // whether the console is offline by then is a question of speed.
+    const endHold = await passOnce(page, "POST", "/api/search/text");
     await reconnect(page);
     await previous.commit();
     await goOffline(page);
+    await endHold();
     const title =
       timing.startsWith("moved") || timing.startsWith("unconfirmed")
         ? "Replacement"

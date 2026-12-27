@@ -64,6 +64,8 @@ impl std::fmt::Display for PushPredicate {
             PredicateOp::Gt => ">",
             PredicateOp::Ge => ">=",
             PredicateOp::In => "IN",
+            // Rows ask for it, a query does not write it.
+            PredicateOp::Within => "within",
         };
         let path: Vec<String> = self.path.iter().map(|name| spelled(name)).collect();
         write!(f, ".{} {op} {}", path.join("."), self.value)

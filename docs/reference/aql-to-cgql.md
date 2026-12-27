@@ -38,7 +38,8 @@ directory into a new Native store.
    query returns its full result set. Bound it with `LIMIT` and the
    server-side row/time budgets.
 9. **No named graphs and no `PRUNE`.** Traversals name their edge collections and
-   a depth range, and take two `OPTIONS`: `uniqueVertices` and `minConfidence`.
+   a depth range, and take `uniqueVertices` and `minConfidence` as `OPTIONS`; with a
+   target `prefer` takes the place of `uniqueVertices`.
 10. **Mutations are gated.** `POST /api/query` must have
     `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the
     `documents:write` scope. Read-only `POST /api/search/query` never mutates.
@@ -50,7 +51,7 @@ directory into a new Native store.
 | `POST /_api/cursor` `{query, bindVars}` | `POST /api/query` `{query, bind_vars}` (read-write) or `POST /api/search/query` (read-only) | `bind_vars`, not `bindVars`. No `batchSize`, `count`, `ttl` or cursor follow-up calls. |
 | `PUT /_api/cursor/{id}` | none | Whole result returned; see item 8 above. |
 | `POST /_api/explain` | prefix the query with `EXPLAIN` / `EXPLAIN ANALYZE` | Static plan without bind values; `ANALYZE` executes reads. |
-| `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPDATE`/`REPLACE`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; a single-field unique constraint also answers `==` filters on its field without a scan (as `_key` does), and a non-unique declaration answers `==` filters on all of its fields; both answer ranges and a `SORT` with a `LIMIT` ([rules](cgql.md#pushdown-collection-scans)); compound unique constraints are enforced but not used for reads. Violations are 409 with `code: "unique_violation"`. |
+| `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPDATE`/`REPLACE`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; a single-field unique constraint also answers `==` filters on its field without a scan (as `_key` does), and a non-unique declaration answers `==` filters on all of its fields; both answer ranges, a `SORT` with a `LIMIT`, and `MIN`, `MAX` and `COUNT` ([rules](cgql.md#pushdown-collection-scans)); compound unique constraints are enforced but not used for reads. Violations are 409 with `code: "unique_violation"`. |
 | `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces. An object inside a field is replaced whole by a `PATCH`; Arango merges it too, unless `mergeObjects=false`. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
@@ -151,7 +152,9 @@ directory into a new Native store.
 | `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed. CGQL does not, because going round a cycle reaches nothing new and only adds rows; see [paths and cycles](cgql.md#paths-and-cycles) for a query that finds cycles |
 | `OPTIONS { edgeCollections: ["edges2"] }` | none | Refused; list only the collections to follow |
 | Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
-| `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |
+| `FOR v, e IN OUTBOUND SHORTEST_PATH @a TO @b edges` | `FOR v, e, p IN 0..100 OUTBOUND @a TO @b edges` | Rewrite: AQL gives a row for each vertex, CGQL [one row with the whole path](cgql.md#shortest-path-between-two-documents) in `p.vertices` and `p.edges`. A path of more than 100 edges is not found |
+| `SHORTEST_PATH … OPTIONS { weightAttribute: "w" }` | `OPTIONS { prefer: "score" }` | Differs: AQL adds up a weight, CGQL multiplies the `confidence` of the edges. No other field can be the weight |
+| `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | One path for each pair. A bounded traversal with `FILTER v._id == @b` lists every path to it |
 | `p.vertices`, `p.edges` | path object with vertices and edges | Supported |
 | Edge attributes `e.confidence` | same; Native traversals also carry a path score | Supported |
 
@@ -290,7 +293,7 @@ measured faster than the correlated traversal at collection scale (see the
 
 - Cursor streaming and `batchSize`
 - `@@collection` bind variables
-- Named graphs, `PRUNE` on anything but confidence, shortest-path functions
+- Named graphs, `PRUNE` on anything but confidence
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions (a Lua script has
   [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction))

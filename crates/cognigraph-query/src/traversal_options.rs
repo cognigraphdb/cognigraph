@@ -1,9 +1,10 @@
-//! The `OPTIONS { … }` of a traversal: what it may hold, and its values.
+//! The `OPTIONS { … }` of a traversal: what it may hold, and its values. With
+//! a target there is one path, so other options go with it.
 //!
 //! An option is a constant, so it is known before any row is: a literal, or a
 //! bind variable that is checked when its value is there.
 
-use cognigraph_core::UniqueVertices;
+use cognigraph_core::{PreferredPath, UniqueVertices};
 use serde_json::Value;
 
 use crate::ast::{Expr, ObjectField, UnaryOp};
@@ -11,27 +12,30 @@ use crate::validation::ValidationError;
 
 const MIN_CONFIDENCE: &str = "minConfidence";
 const UNIQUE_VERTICES: &str = "uniqueVertices";
+const PREFER: &str = "prefer";
 
 /// The options of one traversal, the defaults for those it does not give.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct TraversalOptions {
     pub min_confidence: Option<f64>,
     pub unique_vertices: UniqueVertices,
+    pub prefer: PreferredPath,
 }
 
 /// Check the names and the literals; a bind variable has no value yet.
-pub(crate) fn validate(options: &[ObjectField]) -> Result<(), ValidationError> {
+pub(crate) fn validate(options: &[ObjectField], has_target: bool) -> Result<(), ValidationError> {
     for (index, option) in options.iter().enumerate() {
         if options[..index].iter().any(|one| one.name == option.name) {
             return Err(ValidationError::DuplicateObjectField(option.name.clone()));
         }
     }
-    resolve(options, |_| None).map(|_| ())
+    resolve(options, has_target, |_| None).map(|_| ())
 }
 
 /// The values, with those of the bind variables from `bound`.
 pub(crate) fn resolve<'a>(
     options: &[ObjectField],
+    has_target: bool,
     bound: impl Fn(&str) -> Option<&'a Value>,
 ) -> Result<TraversalOptions, ValidationError> {
     let mut resolved = TraversalOptions::default();
@@ -47,11 +51,24 @@ pub(crate) fn resolve<'a>(
                     resolved.min_confidence = Some(least);
                 }
             }
+            UNIQUE_VERTICES if has_target => {
+                return Err(ValidationError::UniqueVerticesWithTarget);
+            }
             UNIQUE_VERTICES => {
                 if let Some(value) = value {
                     resolved.unique_vertices = match value.as_str() {
                         Some("path") => UniqueVertices::Path,
                         Some("global") => UniqueVertices::Global,
+                        _ => return Err(wrong(name)),
+                    };
+                }
+            }
+            PREFER if !has_target => return Err(ValidationError::PreferWithoutTarget),
+            PREFER => {
+                if let Some(value) = value {
+                    resolved.prefer = match value.as_str() {
+                        Some("steps") => PreferredPath::Steps,
+                        Some("score") => PreferredPath::Score,
                         _ => return Err(wrong(name)),
                     };
                 }
@@ -62,8 +79,15 @@ pub(crate) fn resolve<'a>(
     Ok(resolved)
 }
 
-/// What EXPLAIN shows for the two options: the value or the bind variable.
-pub(crate) fn describe(options: &[ObjectField]) -> (Value, Value) {
+/// What EXPLAIN shows for each option: the value or the bind variable, and null
+/// for one that does not apply.
+pub(crate) struct Described {
+    pub min_confidence: Value,
+    pub unique_vertices: Value,
+    pub prefer: Value,
+}
+
+pub(crate) fn describe(options: &[ObjectField], has_target: bool) -> Described {
     let shown = |wanted: &str| {
         let option = options.iter().find(|option| option.name == wanted)?;
         Some(match &option.value {
@@ -74,10 +98,15 @@ pub(crate) fn describe(options: &[ObjectField]) -> (Value, Value) {
             },
         })
     };
-    (
-        shown(MIN_CONFIDENCE).unwrap_or(Value::Null),
-        shown(UNIQUE_VERTICES).unwrap_or_else(|| "path".into()),
-    )
+    let or_default = |wanted: &str, applies: bool, default: &str| match applies {
+        true => shown(wanted).unwrap_or_else(|| default.into()),
+        false => Value::Null,
+    };
+    Described {
+        min_confidence: shown(MIN_CONFIDENCE).unwrap_or(Value::Null),
+        unique_vertices: or_default(UNIQUE_VERTICES, !has_target, "path"),
+        prefer: or_default(PREFER, has_target, "steps"),
+    }
 }
 
 /// The value of a literal an option may take, null for any other expression:
@@ -100,10 +129,10 @@ fn literal(expr: &Expr) -> Value {
 fn wrong(name: &str) -> ValidationError {
     ValidationError::InvalidTraversalOption {
         name: name.to_string(),
-        takes: if name == MIN_CONFIDENCE {
-            "a number"
-        } else {
-            "\"path\", \"global\""
+        takes: match name {
+            MIN_CONFIDENCE => "a number",
+            PREFER => "\"steps\", \"score\"",
+            _ => "\"path\", \"global\"",
         },
     }
 }

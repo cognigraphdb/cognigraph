@@ -1,0 +1,1 @@
+FOR v IN 1..5 OUTBOUND "n/a" links OPTIONS { prefer: "score" } RETURN v

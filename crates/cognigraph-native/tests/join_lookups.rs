@@ -366,7 +366,7 @@ async fn edges_are_found_by_their_ends() {
 }
 
 /// The rows before the scan are too many, or not known before the query
-/// runs, or the condition is not an equality with them.
+/// runs, or the condition gives neither values nor bounds.
 #[tokio::test]
 async fn any_other_join_reads_the_collection() {
     let backend = seeded().await;
@@ -383,7 +383,7 @@ async fn any_other_join_reads_the_collection() {
         r#"FOR p IN people FOR q IN people FOR o IN orders FILTER o.c == CONCAT(p.team, q.team) LIMIT 1 RETURN o.n"#,
         // Not an equality that every row has to meet.
         "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER o.c == p.k OR o.n == 1 RETURN o.n",
-        "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER o.c >= p.k RETURN o.n",
+        "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER o.c != p.k RETURN o.n",
         "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER LOWER(o.c) == p.k RETURN o.n",
         "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER o.c == CONCAT(p.k, o.x) RETURN o.n",
         "FOR p IN people FILTER p.n < 2 FOR o IN orders FILTER p.k IN o.c RETURN o.n",

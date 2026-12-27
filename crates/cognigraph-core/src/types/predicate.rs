@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{NumberIdentity, number_cmp, number_identity};
+use super::{NumberIdentity, ValueRange, ValueRanges, number_cmp, number_identity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PredicateOp {
@@ -23,12 +23,19 @@ pub enum PredicateOp {
     /// Membership: the field equals (CGQL equality) any element of the
     /// predicate value; a non-array predicate value never matches.
     In,
+    /// The field is within one of the ranges the predicate value lists, each
+    /// an object of comparisons that all hold: `[{">=": 10, "<": 20}]`. Any
+    /// other value holds nothing. See [`ValueRanges`].
+    Within,
 }
 
 impl PredicateOp {
-    /// One of `<`, `<=`, `>` and `>=`.
+    /// One of `<`, `<=`, `>` and `>=`, or several ranges of them.
     pub fn is_range(self) -> bool {
-        matches!(self, Self::Lt | Self::Le | Self::Gt | Self::Ge)
+        matches!(
+            self,
+            Self::Lt | Self::Le | Self::Gt | Self::Ge | Self::Within
+        )
     }
 }
 
@@ -60,6 +67,18 @@ impl FieldPredicate {
         field
     }
 
+    /// The values a range lets through; `None` when it is another
+    /// comparison.
+    pub fn ranges(&self) -> Option<ValueRanges> {
+        if self.op == PredicateOp::Within {
+            return Some(ValueRanges::from_value(&self.value).unwrap_or_default());
+        }
+        let range = || ValueRange::of([(self.op, self.value.clone())]);
+        self.op
+            .is_range()
+            .then(|| range().map(ValueRanges::from).unwrap_or_default())
+    }
+
     pub fn matches(&self, doc: &Value) -> bool {
         let field = self.field(doc);
         match self.op {
@@ -73,6 +92,9 @@ impl FieldPredicate {
                 Value::Array(items) => items.iter().any(|item| values_equal(field, item)),
                 _ => false,
             },
+            PredicateOp::Within => {
+                ValueRanges::from_value(&self.value).is_some_and(|ranges| ranges.contains(field))
+            }
         }
     }
 }
@@ -125,34 +147,45 @@ impl Membership {
 }
 
 /// Predicates prepared once for a scan: each `IN` list is hashed instead of
-/// searched for every document. Matches exactly what the predicates match.
+/// searched for every document, and ranges are read once and then searched.
+/// Matches exactly what the predicates match.
 pub struct PredicateSet<'a> {
     predicates: &'a [FieldPredicate],
-    memberships: Vec<Option<Membership>>,
+    prepared: Vec<Prepared>,
+}
+
+enum Prepared {
+    /// Nothing to prepare.
+    Alone,
+    List(Membership),
+    Ranges(ValueRanges),
 }
 
 impl<'a> PredicateSet<'a> {
     pub fn new(predicates: &'a [FieldPredicate]) -> Self {
-        let memberships = predicates
+        let prepared = predicates
             .iter()
             .map(|p| match (&p.op, &p.value) {
-                (PredicateOp::In, Value::Array(items)) => Some(Membership::new(items)),
-                _ => None,
+                (PredicateOp::In, Value::Array(items)) => Prepared::List(Membership::new(items)),
+                (PredicateOp::Within, _) => Prepared::Ranges(p.ranges().unwrap_or_default()),
+                _ => Prepared::Alone,
             })
             .collect();
         Self {
             predicates,
-            memberships,
+            prepared,
         }
     }
 
     pub fn matches(&self, doc: &Value) -> bool {
-        self.predicates.iter().zip(&self.memberships).all(
-            |(predicate, membership)| match membership {
-                Some(set) => set.contains(predicate.field(doc)),
-                None => predicate.matches(doc),
-            },
-        )
+        self.predicates
+            .iter()
+            .zip(&self.prepared)
+            .all(|(predicate, prepared)| match prepared {
+                Prepared::List(set) => set.contains(predicate.field(doc)),
+                Prepared::Ranges(ranges) => ranges.contains(predicate.field(doc)),
+                Prepared::Alone => predicate.matches(doc),
+            })
     }
 }
 

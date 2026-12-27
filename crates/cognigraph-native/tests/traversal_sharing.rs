@@ -16,6 +16,7 @@ fn opts() -> TraversalOpts {
         min_confidence: None,
         path_decay: 1.0,
         unique_vertices: Default::default(),
+        target: None,
     }
 }
 

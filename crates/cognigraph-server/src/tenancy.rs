@@ -26,7 +26,8 @@ use cognigraph_cache::{
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
     FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
-    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath, VectorSearchOpts,
+    SearchHit, SortOrder, SortedDocuments, Summarized, Summary, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -495,6 +496,26 @@ impl GraphBackend for RoutedBackend {
             .await
     }
 
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        let store = self.store()?;
+        store.summary_indexes(collection, filter, wanted).await
+    }
+
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        let store = self.store()?;
+        store.summarize(collection, predicates, wanted).await
+    }
+
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
         self.store()?.document_count(collection).await
     }
@@ -844,6 +865,24 @@ impl GraphBackend for TenantScoped {
             self.inner
                 .list_documents_sorted(collection, predicates, sort, fields, limit)
         )
+    }
+
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        scoped!(self, self.inner.summary_indexes(collection, filter, wanted))
+    }
+
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        scoped!(self, self.inner.summarize(collection, predicates, wanted))
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

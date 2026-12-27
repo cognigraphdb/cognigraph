@@ -35,7 +35,15 @@ expr_for = { ident ~ kw_in ~ expr ~ source_options? }
 // error, which reads as "traversal is unsupported" rather than "name the edge".
 traversal_for = {
     ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr
-    ~ edge_source ~ (comma ~ edge_source)* ~ source_options?
+    ~ path_target? ~ edge_source ~ (comma ~ edge_source)* ~ source_options?
+}
+// `TO` is not a reserved word: a collection may be named `to`. It is one when
+// what follows can only stand after the edge collections, which is known from
+// the next word or two, before any expression is read.
+path_target = { kw_to ~ !after_edges ~ expr }
+after_edges = _{
+    comma | kw_options ~ "{" | kw_for | kw_let | kw_filter | kw_collect | kw_sort | kw_limit | kw_return
+    | kw_insert | kw_update | kw_replace | kw_remove | kw_upsert
 }
 // The direction before the start is that of every collection without its own.
 edge_source = { direction? ~ collection }
@@ -181,6 +189,7 @@ kw_or = @{ ^"OR" ~ !ident_char }
 kw_outbound = @{ ^"OUTBOUND" ~ !ident_char }
 kw_return = @{ ^"RETURN" ~ !ident_char }
 kw_sort = @{ ^"SORT" ~ !ident_char }
+kw_to = @{ ^"TO" ~ !ident_char }
 kw_true = @{ ^"TRUE" ~ !ident_char }
 
 ident_char = _{ ASCII_ALPHANUMERIC | "_" }

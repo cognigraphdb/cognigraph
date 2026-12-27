@@ -42,8 +42,21 @@ fn integer_against_float(integer: i128, x: f64) -> Ordering {
     }
 }
 
+/// The double that a number is exactly, or `None` for an integer that may
+/// not be one: up to 2^53 each is. Nearly all numbers are, and two of them
+/// compare without a wider integer.
+fn double(number: &Number) -> Option<f64> {
+    match number.as_i64() {
+        Some(small) => (small.unsigned_abs() <= 1 << 53).then_some(small as f64),
+        None => number.is_f64().then(|| float(number)),
+    }
+}
+
 /// Total order of two JSON numbers by their exact values.
 pub fn number_cmp(left: &Number, right: &Number) -> Ordering {
+    if let (Some(l), Some(r)) = (double(left), double(right)) {
+        return l.partial_cmp(&r).unwrap_or(Ordering::Equal);
+    }
     match (integer(left), integer(right)) {
         (Some(l), Some(r)) => l.cmp(&r),
         (Some(l), None) => integer_against_float(l, float(right)),

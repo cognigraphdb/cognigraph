@@ -20,8 +20,16 @@ pub(super) fn validate_backend_reads(query: &Query) -> Result<(), ValidationErro
                 validate_expr(query, false)?;
                 validate_expr(fields, false)?;
             }
-            BodyClause::For(ForClause::Traversal { start, .. }) => {
-                validate_expr(start, true)?;
+            BodyClause::For(ForClause::Traversal { ends, .. }) => {
+                validate_expr(&ends.start, true)?;
+                if let Some(target) = &ends.target {
+                    validate_expr(target, true).map_err(|error| match error {
+                        ValidationError::CorrelatedTraversalInMutation => {
+                            ValidationError::CorrelatedTargetInMutation
+                        }
+                        other => other,
+                    })?;
+                }
             }
             BodyClause::Collect(collect) => {
                 for expr in collect.exprs() {

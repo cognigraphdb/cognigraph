@@ -1,0 +1,3 @@
+// binds: {"a": "documents/a", "b": "documents/c"}
+FOR v, e, p IN 1..10 OUTBOUND @a TO @b relationships
+RETURN { v: v._key, e: e._key, hops: p.depth, edges: (FOR x IN p.edges RETURN x._key) }

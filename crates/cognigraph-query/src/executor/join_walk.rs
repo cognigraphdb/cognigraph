@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp, lookup_allowance};
+use cognigraph_core::{
+    FieldPredicate, GraphBackend, PredicateOp, ValueRange, ValueRanges, lookup_allowance,
+};
 use serde_json::Value;
 
 use crate::ast::{Expr, LetClause};
@@ -11,7 +13,7 @@ use crate::functions::write_canonical;
 
 use super::eval::eval_expr;
 use super::join_cost::Cost;
-use super::join_values::{Elements, JoinKey, Step};
+use super::join_values::{Asks, Elements, JoinKey, Step};
 use super::run::{Materialized, RunCx, SiteRows};
 use super::{Binding, Env, ExecutionError, backend_execution_error};
 
@@ -37,12 +39,13 @@ pub(super) async fn narrow(
     };
     let mut predicates = Vec::new();
     for key in keys {
-        let Some(mut values) = key.values(documents, cx, sites, standing)? else {
+        let Some(found) = key.found(documents, cx, sites, standing)? else {
             continue;
         };
-        let (op, value) = match values.len() {
-            1 => (PredicateOp::Eq, values.remove(0)),
-            _ => (PredicateOp::In, Value::Array(values)),
+        let (op, value) = match found {
+            Found::Values(mut values) if values.len() == 1 => (PredicateOp::Eq, values.remove(0)),
+            Found::Values(values) => (PredicateOp::In, Value::Array(values)),
+            Found::Ranges(ranges) => (PredicateOp::Within, ranges.to_value()),
         };
         predicates.push(FieldPredicate {
             path: key.path.clone(),
@@ -51,6 +54,14 @@ pub(super) async fn narrow(
         });
     }
     Ok(predicates)
+}
+
+/// What the rows ask for.
+enum Found {
+    /// The distinct values, each once.
+    Values(Vec<Value>),
+    /// The ranges, those that meet joined.
+    Ranges(ValueRanges),
 }
 
 /// Why a walk ended before the last row.
@@ -76,16 +87,16 @@ enum Stage<'r> {
 }
 
 impl JoinKey<'_> {
-    /// The distinct values, each once: at most as many as the store would
-    /// look up in a collection of `documents`, found with no more work than
-    /// reading that collection is.
-    fn values(
+    /// The values, or the ranges: at most as many as the store would look up
+    /// in a collection of `documents`, found with no more work than reading
+    /// that collection is.
+    fn found(
         &self,
         documents: usize,
         cx: &RunCx<'_>,
         sites: &mut Materialized,
         standing: &mut [Env],
-    ) -> Result<Option<Vec<Value>>, ExecutionError> {
+    ) -> Result<Option<Found>, ExecutionError> {
         let mut read: HashMap<usize, &mut SiteRows> =
             sites.iter_mut().map(|(site, rows)| (*site, rows)).collect();
         let mut standing = Some(standing);
@@ -131,16 +142,21 @@ impl JoinKey<'_> {
         let most = lookup_allowance(documents);
         let mut walk = Walk {
             key: self,
-            cost: Cost::of([self.value], cx.bind_vars),
+            cost: Cost::of(self.asks.exprs(), cx.bind_vars),
             cx,
             most,
             left: documents.max(most),
             ticks: 0,
             seen: HashSet::new(),
             values: Vec::new(),
+            ranges: Vec::new(),
         };
         match walk.through(&mut stages, &mut env) {
-            Ok(()) => Ok(Some(walk.values)),
+            Ok(()) if matches!(self.asks, Asks::Within(_)) => {
+                let ranges = ValueRanges::new(walk.ranges);
+                Ok((ranges.as_slice().len() <= most).then_some(Found::Ranges(ranges)))
+            }
+            Ok(()) => Ok(Some(Found::Values(walk.values))),
             Err(Halt::Unknown) => Ok(None),
             Err(Halt::Failed(error)) => Err(error),
         }
@@ -160,6 +176,9 @@ struct Walk<'w> {
     /// The values found, in the encoding under which equal ones are the same.
     seen: HashSet<Vec<u8>>,
     values: Vec<Value>,
+    /// The ranges found, one for a row at most. Many may turn out to be one,
+    /// so they are counted at the end.
+    ranges: Vec<ValueRange>,
 }
 
 /// Put `value` where `env` holds `name`, and what was there in its place.
@@ -264,18 +283,31 @@ impl Walk<'_> {
     /// One row that reaches the scan.
     fn reached(&mut self, env: &Env) -> Result<(), Halt> {
         self.spend(self.cost.for_row(env))?;
-        let value = eval_expr(self.key.value, env, &self.cx.eval()).map_err(|_| Halt::Unknown)?;
-        match value {
-            Value::Array(items) if self.key.listed => {
+        let value = |expr| eval_expr(expr, env, &self.cx.eval()).map_err(|_| Halt::Unknown);
+        match &self.key.asks {
+            Asks::Value(expr) => self.add(value(expr)?),
+            Asks::Listed(expr) => {
+                // Nothing is in what is not a list.
+                let Value::Array(items) = value(expr)? else {
+                    return Ok(());
+                };
                 for item in items {
                     self.step()?;
                     self.add(item)?;
                 }
                 Ok(())
             }
-            // Nothing is in what is not a list.
-            _ if self.key.listed => Ok(()),
-            value => self.add(value),
+            Asks::Within(bounds) => {
+                let bounds = bounds.iter().map(|(op, bound)| Ok((*op, value(bound)?)));
+                let bounds = bounds.collect::<Result<Vec<_>, Halt>>()?;
+                for (_, bound) in &bounds {
+                    let retained = self.cx.memory.retain_value(bound);
+                    retained.map_err(|_| Halt::Unknown)?;
+                }
+                // Without a range the row wants no document.
+                self.ranges.extend(ValueRange::of(bounds));
+                Ok(())
+            }
         }
     }
 

@@ -13,7 +13,7 @@ const QUOTED_CHARS: usize = 40;
 
 /// Keywords in the order they are listed, which is the order a query has them.
 /// The parts of a COLLECT come before the LET and FILTER that may follow it.
-const KEYWORDS: [(&str, Rule); 31] = [
+const KEYWORDS: [(&str, Rule); 32] = [
     ("EXPLAIN", Rule::kw_explain),
     ("ANALYZE", Rule::kw_analyze),
     ("FOR", Rule::kw_for),
@@ -21,6 +21,7 @@ const KEYWORDS: [(&str, Rule); 31] = [
     ("OUTBOUND", Rule::kw_outbound),
     ("INBOUND", Rule::kw_inbound),
     ("ANY", Rule::kw_any),
+    ("TO", Rule::kw_to),
     ("OPTIONS", Rule::kw_options),
     ("AGGREGATE", Rule::kw_aggregate),
     ("INTO", Rule::kw_into),
@@ -124,6 +125,7 @@ impl Expected {
             Rule::collect_into => self.fixed.push(Rule::kw_into),
             Rule::collect_count => self.fixed.push(Rule::kw_with),
             Rule::source_options => self.fixed.push(Rule::kw_options),
+            Rule::path_target => self.fixed.push(Rule::kw_to),
             Rule::edge_source => {
                 self.name = true;
                 self.add(Rule::direction);

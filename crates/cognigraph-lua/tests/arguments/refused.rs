@@ -231,6 +231,38 @@ async fn a_wrong_option_is_refused_by_name() {
             "`unique_vertices` must be \"path\" or \"global\", not \"all\"",
         ),
         (
+            "graph.traverse('docs/a', { prefer = 'score' })",
+            "`prefer` needs a `target_vertex`",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', prefer = 'best' })",
+            "`prefer` must be \"steps\" or \"score\", not \"best\"",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = { _id = 'docs/b' } })",
+            "`target_vertex` must be text, not a table",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', unique_vertices = 'path' })",
+            "`unique_vertices` does not go with a `target_vertex`",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', max_depth = 101 })",
+            "`max_depth` is 101; the maximum is 100",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', min_depth = 2 })",
+            "`min_depth` is 2; with a target it is 0 or 1",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', max_depth = 0 })",
+            "`min_depth` is 1 and `max_depth` is 0",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', prefer = 'score', path_decay = 2 })",
+            "`path_decay` is 2; to prefer the best score",
+        ),
+        (
             "graph.traverse('docs/a', { edge_collections = 'knows' })",
             "`edge_collections` must be a list, not text",
         ),

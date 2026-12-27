@@ -97,6 +97,7 @@ fn main() {
         min_confidence: None,
         path_decay: 1.0,
         unique_vertices: Default::default(),
+        target: None,
     };
     for width in [4, 8] {
         let backend = NativeBackend::new();
