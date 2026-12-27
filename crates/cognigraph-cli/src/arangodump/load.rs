@@ -14,7 +14,7 @@ use super::report::{Constraint, Problem};
 /// Documents per store transaction, and a byte ceiling for one chunk.
 const CHUNK_DOCUMENTS: usize = 1000;
 const CHUNK_BYTES: u64 = 8 << 20;
-const RESOLVE_PAGE: usize = 1000;
+pub(super) const RESOLVE_PAGE: usize = 1000;
 /// Unresolved edges listed per edge collection; past it one
 /// `unresolved_edges_truncated` problem carries the total.
 pub(crate) const UNRESOLVED_EDGE_REPORT_LIMIT: usize = 100;

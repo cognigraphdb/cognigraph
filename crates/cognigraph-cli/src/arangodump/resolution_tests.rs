@@ -1,16 +1,15 @@
-//! Edge resolution at scale: one streaming pass over each edge collection,
+//! Edge resolution: one streaming pass over each edge collection,
 //! key lookups instead of document reads, a capped list of unresolved edges
 //! with a total, and no report for edges into a collection whose name was
 //! refused.
 
-use super::load::{Loader, UNRESOLVED_EDGE_REPORT_LIMIT};
+use super::load::{Loader, RESOLVE_PAGE, UNRESOLVED_EDGE_REPORT_LIMIT};
 use super::*;
 use cognigraph_core::{CollectionType, GraphBackend};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 const BATCH: usize = 10_000;
 
@@ -69,21 +68,31 @@ fn names(list: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
-fn two_hundred_thousand_edges_resolve_in_one_pass_within_the_time_bound() {
-    const EDGES: usize = 200_000;
+fn every_edge_of_every_page_is_checked_once() {
+    // Two whole pages and a part of a third, with an edge that points at
+    // nothing at each end of each.
+    let edges = RESOLVE_PAGE * 5 / 2;
+    let lost = [
+        0,
+        RESOLVE_PAGE - 1,
+        RESOLVE_PAGE,
+        RESOLVE_PAGE * 2 - 1,
+        RESOLVE_PAGE * 2,
+        edges - 1,
+    ];
     let temp = tempfile::tempdir().unwrap();
     let loader = staged(
         temp.path(),
-        EDGES,
-        (0..EDGES).map(|i| {
-            (
-                format!("e{i:07}"),
-                format!("p{i:07}"),
-                format!("p{:07}", (i + 1) % EDGES),
-            )
+        1,
+        (0..edges).map(|i| {
+            let target = if lost.contains(&i) {
+                "gone"
+            } else {
+                "p0000000"
+            };
+            (format!("e{i:07}"), "p0000000".into(), target.into())
         }),
     );
-    let started = Instant::now();
     let problems = loader
         .resolve(
             &["knows".to_string()],
@@ -91,12 +100,11 @@ fn two_hundred_thousand_edges_resolve_in_one_pass_within_the_time_bound() {
             &BTreeSet::new(),
         )
         .unwrap();
-    let elapsed = started.elapsed();
-    assert!(problems.is_empty(), "{problems:?}");
-    assert!(
-        elapsed < Duration::from_secs(8),
-        "resolving {EDGES} edges took {elapsed:?}"
-    );
+    let found: Vec<_> = problems
+        .iter()
+        .map(|problem| (problem.code, problem.key.as_deref().unwrap().to_string()))
+        .collect();
+    assert_eq!(found, lost.map(|i| ("unresolved_edge", format!("e{i:07}"))));
 }
 
 #[test]

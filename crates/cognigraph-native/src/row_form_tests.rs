@@ -1,11 +1,18 @@
 //! The short way to a read's form gives what the long one gives: parse the row
 //! and take the vector out.
 
+use std::cell::Cell;
+
 use cognigraph_core::{IndexDef, IndexType, json_text_len, split_vector};
 use serde_json::{Value, json};
 
 use super::{Form, cut_vector, parse_read_sized};
 use crate::storage::parse_stored;
+
+thread_local! {
+    /// How many bytes of rows were passed to tell whose field a vector is.
+    pub(super) static PASSED: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Rows with a vector of their own that can be cut out.
 fn plain_rows() -> Vec<Value> {
@@ -67,20 +74,20 @@ fn a_row_reads_the_same_as_one_that_is_parsed_whole() {
 }
 
 /// Each vector in an object of the row is a place to look at. When the row is
-/// read from its beginning for each, this takes minutes for a few megabytes.
+/// read from its beginning for each, a few megabytes take minutes.
 #[test]
 fn many_vectors_further_in_are_passed_in_one_go() {
-    let chunks = vec![json!({"embedding": [1, 2, 3], "text": "\"embedding\":[1]"}); 30_000];
+    let chunks = vec![json!({"embedding": [1, 2, 3], "text": "\"embedding\":[1]"}); 1_000];
     for row in [
         json!({"chunks": chunks, "embedding": [1, 2], "z": 1}),
         json!({"chunks": chunks}),
     ] {
         let text = serde_json::to_string(&row).unwrap();
-        let started = std::time::Instant::now();
+        PASSED.set(0);
         let cut = cut_vector(&text);
-        let took = started.elapsed();
         assert_eq!(cut.is_some(), row.get("embedding").is_some());
-        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+        let passed = PASSED.get();
+        assert!(passed > text.len() / 2 && passed <= text.len(), "{passed}");
         assert_same(&text);
     }
 }

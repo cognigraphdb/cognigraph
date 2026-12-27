@@ -138,6 +138,8 @@ impl Place {
     /// before, so that a row with many vectors in its objects is read once and
     /// not once for each.
     fn is_field_of_row(&mut self, text: &[u8], found: usize) -> bool {
+        #[cfg(test)]
+        let from = self.at;
         while self.at < found {
             self.at += 1;
             match text[self.at - 1] {
@@ -147,6 +149,8 @@ impl Place {
                 _ => {}
             }
         }
+        #[cfg(test)]
+        tests::PASSED.set(tests::PASSED.get() + self.at - from);
         // Past it when it is inside of a string.
         self.at == found && self.depth == 1
     }
