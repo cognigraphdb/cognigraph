@@ -110,7 +110,30 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) -> Duration {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn eight_scripts_run_two_at_a_time_and_health_answers_meanwhile() {
+async fn health_answers_while_scripts_run_and_wait() {
+    let state = state(20_000, 2).await;
+    let app = app(&state);
+    let scripts: Vec<_> = (0..8)
+        .map(|_| tokio::spawn(send(app.clone(), script(ENDLESS))))
+        .collect();
+    wait_until("the scripts start", || state.cgql_slots.free() == 0);
+    // If they held the workers, the answer would come after their 20 s.
+    let health = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = tokio::spawn(send(app, health)).await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(scripts.iter().all(|script| !script.is_finished()));
+
+    for script in scripts {
+        script.abort();
+    }
+    wait_until("the scripts stop", || state.cgql_slots.free() == 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eight_scripts_run_two_at_a_time() {
     const BUDGET: Duration = Duration::from_millis(400);
     let state = state(BUDGET.as_millis() as u64, 2).await;
     let app = app(&state);
@@ -118,17 +141,6 @@ async fn eight_scripts_run_two_at_a_time_and_health_answers_meanwhile() {
     let scripts: Vec<_> = (0..8)
         .map(|_| tokio::spawn(send(app.clone(), script(ENDLESS))))
         .collect();
-    std::thread::sleep(BUDGET / 2);
-    assert_eq!(state.cgql_slots.free(), 0);
-    let asked = Instant::now();
-    let health = Request::builder()
-        .uri("/health")
-        .body(Body::empty())
-        .unwrap();
-    let (status, _) = tokio::spawn(send(app, health)).await.unwrap();
-    assert_eq!(status, StatusCode::OK);
-    assert!(asked.elapsed() < Duration::from_secs(1));
-
     for running in scripts {
         let (status, body) = running.await.unwrap();
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -140,17 +152,14 @@ async fn eight_scripts_run_two_at_a_time_and_health_answers_meanwhile() {
         );
     }
     // Four turns of two. More at a time would be done sooner.
-    assert!(
-        started.elapsed() >= BUDGET * 4 - Duration::from_millis(100),
-        "{:?}",
-        started.elapsed()
-    );
+    let took = started.elapsed();
+    assert!(took >= BUDGET * 4, "{took:?}");
     assert_eq!(state.cgql_slots.free(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_script_runs_its_queries_in_its_own_slot_and_shares_the_number_with_queries() {
-    let state = state(2_000, 1).await;
+    let state = state(120_000, 1).await;
     let app = app(&state);
     let reading = r#"
         local seen = 0
@@ -178,7 +187,7 @@ async fn a_script_runs_its_queries_in_its_own_slot_and_shares_the_number_with_qu
     ));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!query.is_finished());
-    assert_eq!(running.await.unwrap().0, StatusCode::UNPROCESSABLE_ENTITY);
+    running.abort();
     let (status, body) = query.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["results"], json!([1]));

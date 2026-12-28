@@ -282,10 +282,15 @@ pub(super) fn build_collect_clause(pair: Pair<'_, Rule>) -> Result<CollectClause
                     let name = next_text(&mut inner, "AGGREGATE variable")?;
                     let function = next_text(&mut inner, "AGGREGATE function")?;
                     let expr = build_expr(next_non_keyword(&mut inner, "AGGREGATE expression")?)?;
+                    let rest = inner
+                        .filter(|pair| !is_fixed(pair.as_rule()))
+                        .map(build_expr)
+                        .collect::<Result<_, _>>()?;
                     aggregates.push(AggregateBinding {
                         name,
                         function,
                         expr,
+                        rest,
                     });
                 }
             }

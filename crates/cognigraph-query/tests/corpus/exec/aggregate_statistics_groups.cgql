@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT category = d.category AGGREGATE m = MEDIAN(d.score), s = STDDEV(d.score) SORT category RETURN { category, m, s }

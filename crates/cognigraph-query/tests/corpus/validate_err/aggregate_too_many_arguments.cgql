@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT AGGREGATE p = SUM(d.score, 2) RETURN p

@@ -414,6 +414,7 @@ impl CollectClause {
             .iter()
             .map(|binding| &binding.expr)
             .chain(self.aggregates.iter().map(|aggregate| &aggregate.expr))
+            .chain(self.aggregates.iter().flat_map(|aggregate| &aggregate.rest))
             .chain(self.into.iter().filter_map(|into| into.projection.as_ref()))
     }
 
@@ -434,13 +435,17 @@ pub struct CollectInto {
     pub projection: Option<Expr>,
 }
 
-/// Per-group aggregate: `name = FUNC(expr)`, where FUNC is one of
+/// Per-group aggregate: `name = FUNC(expr, …)`, where FUNC is one of
 /// [`AGGREGATES`](crate::functions::AGGREGATES).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AggregateBinding {
     pub name: String,
     pub function: String,
     pub expr: Expr,
+    /// What the function takes besides the values, one for the whole group:
+    /// constants and bind variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rest: Vec<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -584,4 +589,5 @@ pub enum BinaryOp {
     Sub,
     Mul,
     Div,
+    Rem,
 }

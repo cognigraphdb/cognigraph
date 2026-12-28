@@ -18,7 +18,7 @@ fn the_text_that_does_not_fit_is_named_where_it_stands() {
         ("RETURN (1 + 2", "end of the query", 1, 14),
         ("", "end of the query", 1, 1),
         ("RETURN [1, 2)", "`)`", 1, 13),
-        ("RETURN 5 % 2", "`%`", 1, 10),
+        ("RETURN 5 ^ 2", "`^`", 1, 10),
         ("RETURN 1 \"two\"", "`\"two\"`", 1, 10),
         ("RETURN 1 `two`", "`` `two` ``", 1, 10),
         ("RETURN 1 25.5", "`25.5`", 1, 10),

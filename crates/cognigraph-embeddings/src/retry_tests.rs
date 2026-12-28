@@ -206,12 +206,13 @@ async fn a_retry_after_beyond_the_limit_ends_the_retries() {
 #[tokio::test]
 async fn a_timed_out_call_is_retried() {
     let (base, count) = stub(vec![
-        Reply::status(200).delayed(Duration::from_secs(5)),
+        Reply::status(200).delayed(Duration::from_secs(60)),
         Reply::status(200),
     ])
     .await;
+    // The second call has to be answered in this time.
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(200))
+        .timeout(Duration::from_millis(1_500))
         .build()
         .unwrap();
     let response = quick().send(|| client.get(&base)).await.unwrap();

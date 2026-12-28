@@ -282,3 +282,101 @@ fn an_object_and_a_name_are_needed() {
         );
     }
 }
+
+#[test]
+fn attributes_and_values_are_in_one_order() {
+    let object = "{ b: 1, _key: \"k\", a: [2], _c: null }";
+    for (expression, wanted) in [
+        (
+            format!("ATTRIBUTES({object})"),
+            json!(["_c", "_key", "a", "b"]),
+        ),
+        (format!("VALUES({object})"), json!([null, "k", [2], 1])),
+        (format!("ATTRIBUTES({object}, true)"), json!(["a", "b"])),
+        (format!("VALUES({object}, true)"), json!([[2], 1])),
+        (
+            format!("ATTRIBUTES({object}, false)"),
+            json!(["_c", "_key", "a", "b"]),
+        ),
+        (
+            format!("VALUES({object}, false)"),
+            json!([null, "k", [2], 1]),
+        ),
+        // They are sorted whether that is asked for or not.
+        (
+            format!("ATTRIBUTES({object}, true, true)"),
+            json!(["a", "b"]),
+        ),
+        (
+            format!("ATTRIBUTES({object}, true, false)"),
+            json!(["a", "b"]),
+        ),
+        ("ATTRIBUTES({})".into(), json!([])),
+        ("VALUES({})".into(), json!([])),
+        ("ATTRIBUTES({ _a: 1 }, true)".into(), json!([])),
+        ("attributes({ a: { b: 1 } })".into(), json!(["a"])),
+        // Only a name that starts with an underscore is the store's own.
+        (
+            "ATTRIBUTES({ a_b: 1, b_: 2 }, true)".into(),
+            json!(["a_b", "b_"]),
+        ),
+    ] {
+        assert_eq!(run(&expression, json!({})), wanted, "{expression}");
+    }
+}
+
+#[test]
+fn zip_makes_an_object_of_names_and_values() {
+    for (expression, wanted) in [
+        (
+            "ZIP([\"name\", \"active\"], [\"some user\", [true, null]])",
+            json!({"name": "some user", "active": [true, null]}),
+        ),
+        ("ZIP([\"a\"], [null])", json!({"a": null})),
+        ("ZIP([], [])", json!({})),
+        // The last value of a name, as MERGE takes it.
+        (
+            "ZIP([\"a\", \"b\", \"a\"], [1, 2, 3])",
+            json!({"a": 3, "b": 2}),
+        ),
+        ("ZIP([\"\"], [1])", json!({"": 1})),
+        // Each name needs a value and each value a name.
+        ("ZIP([\"a\", \"b\"], [1])", json!(null)),
+        ("ZIP([\"a\"], [1, 2])", json!(null)),
+        ("ZIP([1], [1])", json!(null)),
+        ("ZIP([\"a\", null], [1, 2])", json!(null)),
+    ] {
+        assert_eq!(run(expression, json!({})), wanted, "{expression}");
+    }
+    let made = run(
+        "ZIP(ATTRIBUTES(@o), VALUES(@o)) == @o",
+        json!({"o": {"z": 1, "_a": [2], "b": {"c": null}}}),
+    );
+    assert_eq!(made, json!(true));
+}
+
+#[test]
+fn what_is_no_object_has_no_attributes() {
+    for value in not_objects() {
+        for expression in ["ATTRIBUTES(@v)", "VALUES(@v)", "ATTRIBUTES(@v, true, true)"] {
+            let found = run(expression, json!({"v": value}));
+            assert_eq!(found, json!(null), "{expression} of {value}");
+        }
+        if !value.is_array() {
+            for expression in ["ZIP(@v, [])", "ZIP([], @v)"] {
+                let found = run(expression, json!({"v": value}));
+                assert_eq!(found, json!(null), "{expression} of {value}");
+            }
+        }
+        if !value.is_boolean() {
+            for expression in [
+                "ATTRIBUTES({ a: 1 }, @v)",
+                "VALUES({ a: 1 }, @v)",
+                "ATTRIBUTES({ a: 1 }, true, @v)",
+            ] {
+                let found = run(expression, json!({"v": value}));
+                assert_eq!(found, json!(null), "{expression} of {value}");
+            }
+        }
+    }
+}

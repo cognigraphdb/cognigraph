@@ -1,0 +1,1 @@
+FOR d IN documents LET o = UNSET(d, "embedding") SORT d._key LIMIT 2, 2 RETURN [ATTRIBUTES(o, true), VALUES(KEEP(d, "category", "score")), ZIP(ATTRIBUTES(o), VALUES(o)) == o]

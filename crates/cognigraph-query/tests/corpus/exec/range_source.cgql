@@ -1,0 +1,1 @@
+FOR i IN RANGE(3, 1, -1) FOR d IN documents FILTER d.score == i RETURN [i, d._key]

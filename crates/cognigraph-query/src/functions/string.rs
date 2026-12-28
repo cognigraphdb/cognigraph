@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
 use super::numeric::{exact_integer, number};
@@ -98,27 +100,75 @@ pub(super) fn fn_byte_length(args: &[Value]) -> Value {
     args[0].as_str().map_or(Value::Null, |s| json!(s.len()))
 }
 
-pub(super) fn fn_concat(args: &[Value]) -> Value {
-    let mut out = String::new();
-    for arg in args {
-        match arg {
-            Value::Null => {}
-            Value::String(s) => out.push_str(s),
-            Value::Number(n) => out.push_str(&super::value::number_text(n)),
-            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            _ => return Value::Null,
-        }
-    }
-    json!(out)
+/// The text of a value that is not null; a list and an object have none.
+fn printed(value: &Value) -> Option<Cow<'_, str>> {
+    Some(match value {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        Value::Number(number) => Cow::Owned(super::value::number_text(number)),
+        Value::Bool(true) => Cow::Borrowed("true"),
+        Value::Bool(false) => Cow::Borrowed("false"),
+        _ => return None,
+    })
 }
 
-pub(super) fn fn_split(args: &[Value]) -> Value {
-    match (args[0].as_str(), args[1].as_str()) {
-        (Some(s), Some(sep)) if !sep.is_empty() => {
-            json!(s.split(sep).collect::<Vec<_>>())
+/// The values one after the other, `separator` between them and the nulls left
+/// out. Every value adds a separator, so it stops with `None` before the text
+/// is longer than `limit` bytes.
+fn joined(separator: &str, values: &[Value], limit: u64) -> Option<Value> {
+    let mut out = String::new();
+    let mut between = "";
+    for value in values.iter().filter(|value| !value.is_null()) {
+        let Some(text) = printed(value) else {
+            return Some(Value::Null);
+        };
+        if (out.len() + between.len() + text.len()) as u64 > limit {
+            return None;
         }
-        _ => Value::Null,
+        out.push_str(between);
+        out.push_str(&text);
+        between = separator;
     }
+    Some(Value::String(out))
+}
+
+pub(super) fn fn_concat(args: &[Value]) -> Value {
+    joined("", args, u64::MAX).unwrap_or(Value::Null)
+}
+
+/// `CONCAT_SEPARATOR(separator, value, …)`: `CONCAT` with a text between the
+/// values. One list after the separator stands for its elements.
+pub(super) fn fn_concat_separator(args: &[Value], limit: u64) -> Option<Value> {
+    let Some(separator) = args[0].as_str() else {
+        return Some(Value::Null);
+    };
+    match &args[1..] {
+        [Value::Array(items)] => joined(separator, items, limit),
+        values => joined(separator, values, limit),
+    }
+}
+
+/// What a text takes in a list besides its characters.
+const TEXT_BYTES: usize = 48;
+
+/// `SPLIT(text, separator)`: the texts between the separators. A list of more
+/// than `limit` bytes is not even begun.
+pub(super) fn fn_split(args: &[Value], limit: u64) -> Option<Value> {
+    let (Some(text), Some(separator)) = (args[0].as_str(), args[1].as_str()) else {
+        return Some(Value::Null);
+    };
+    if separator.is_empty() {
+        return Some(Value::Null);
+    }
+    let list = |separators: usize| (separators + 1) * TEXT_BYTES + text.len();
+    // To count them takes as long as to find them, so it is done only for a
+    // text long enough to hold too many.
+    if list(text.len() / separator.len()) as u64 > limit {
+        let separators = text.matches(separator).count();
+        if (list(separators) - separators * separator.len()) as u64 > limit {
+            return None;
+        }
+    }
+    Some(text.split(separator).map(Value::from).collect())
 }
 
 pub(super) fn fn_normalize_nfc(args: &[Value]) -> Value {
@@ -127,3 +177,7 @@ pub(super) fn fn_normalize_nfc(args: &[Value]) -> Value {
         .as_str()
         .map_or(Value::Null, |s| json!(s.nfc().collect::<String>()))
 }
+
+#[cfg(test)]
+#[path = "string_tests.rs"]
+mod tests;

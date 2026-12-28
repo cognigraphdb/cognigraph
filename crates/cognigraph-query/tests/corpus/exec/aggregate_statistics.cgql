@@ -1,0 +1,2 @@
+// binds: {"p": 50}
+FOR d IN documents COLLECT AGGREGATE median = MEDIAN(d.score), low = PERCENTILE(d.score, 1), mid = PERCENTILE(d.score, @p, "interpolation"), spread = VARIANCE(d.score * 2), one = STDDEV_SAMPLE(d._key == "a" ? d.score : null), n = COUNT(d) RETURN [median, low, mid, ROUND(spread * 1000), one, n]

@@ -60,7 +60,7 @@ subquery = { "(" ~ read_query ~ close_paren }
 filter_clause = { kw_filter ~ expr }
 collect_clause = { kw_collect ~ (collect_binding ~ (comma ~ collect_binding)*)? ~ collect_aggregate? ~ collect_into? ~ collect_count? }
 collect_aggregate = { kw_aggregate ~ aggregate_binding ~ (comma ~ aggregate_binding)* }
-aggregate_binding = { ident ~ equals ~ ident ~ open_paren ~ expr ~ close_paren }
+aggregate_binding = { ident ~ equals ~ ident ~ open_paren ~ expr ~ (comma ~ expr)* ~ close_paren }
 collect_binding = { ident ~ equals ~ expr }
 collect_into = { kw_into ~ ident ~ (equals ~ expr)? }
 collect_count = { kw_with ~ kw_count ~ kw_into ~ ident }
@@ -102,7 +102,7 @@ and_op = { kw_and }
 comparison_op = { "==" | "!=" | "<=" | ">=" | "<" | ">" | kw_in | not_in }
 not_in = { kw_not ~ kw_in }
 add_op = { "+" | "-" }
-mul_op = { "*" | "/" }
+mul_op = { "*" | "/" | "%" }
 
 // `subquery` precedes the parenthesized-expr alternative so `(FOR ...)` is a
 // subquery while `(1 + 2)` stays an expression. Anywhere but as the whole value

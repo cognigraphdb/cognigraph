@@ -122,7 +122,8 @@ Internal records live in the private records repository, checked out at
   process at any point. Wait for an event, such as a message or a freed slot,
   instead of expecting it by some time. Use Tokio's paused clock where neither a
   socket nor a blocking thread is involved. Where a real limit is tested, leave
-  at least a second between it and what the test expects.
+  at least a second between it and what the test expects, or repeat an attempt
+  that ran out before it came to the point with twice the time.
 - For Rust changes, finish with:
 
 ```bash

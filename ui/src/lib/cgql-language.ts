@@ -56,24 +56,29 @@ const aggregates = new Set(["COUNT_DISTINCT"]);
 // The functions the engine registers; a test compares the two lists.
 const functions = new Set([
   "ABS",
+  "ATTRIBUTES",
   "AVG",
   "BYTE_LENGTH",
   "BYTE_SPAN",
   "CEIL",
   "COALESCE",
   "CONCAT",
+  "CONCAT_SEPARATOR",
   "CONTAINS",
   "COSINE_SIMILARITY",
   "DATE_ADD",
   "DATE_DAY",
+  "DATE_DAYOFWEEK",
   "DATE_DIFF",
   "DATE_HOUR",
   "DATE_MINUTE",
   "DATE_MONTH",
   "DATE_SECOND",
   "DATE_TIMESTAMP",
+  "DATE_TRUNC",
   "DATE_YEAR",
   "DOCUMENT",
+  "EXP",
   "FIRST",
   "FLATTEN",
   "FLOOR",
@@ -83,8 +88,11 @@ const functions = new Set([
   "KEEP",
   "LAST",
   "LENGTH",
+  "LOG",
+  "LOG10",
   "LOWER",
   "MAX",
+  "MEDIAN",
   "MERGE",
   "MIN",
   "MINUS",
@@ -92,14 +100,22 @@ const functions = new Set([
   "NOT_NULL",
   "NOW",
   "PARSE_IDENTIFIER",
+  "PERCENTILE",
+  "POSITION",
+  "POW",
+  "RANGE",
   "REGEX_REPLACE",
   "REGEX_TEST",
+  "REVERSE",
   "ROUND",
   "SLICE",
   "SORTED",
   "SORTED_UNIQUE",
   "SPLIT",
+  "SQRT",
   "STARTS_WITH",
+  "STDDEV",
+  "STDDEV_SAMPLE",
   "SUBSTRING",
   "SUM",
   "TO_BOOL",
@@ -110,6 +126,10 @@ const functions = new Set([
   "UNIQUE",
   "UNSET",
   "UPPER",
+  "VALUES",
+  "VARIANCE",
+  "VARIANCE_SAMPLE",
+  "ZIP",
 ]);
 
 const parser: StreamParser<CgqlStreamState> = {
@@ -133,7 +153,7 @@ const parser: StreamParser<CgqlStreamState> = {
     if (stream.match(/^`(?:[^`]|``)*`?/)) return isField ? "propertyName" : "variableName";
     if (stream.match(/^@[A-Za-z_][A-Za-z0-9_]*/)) return "variableName.special";
     if (stream.match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return "number";
-    if (stream.match(/^(?:==|!=|<=|>=|\.\.|[+*/<>=-])/)) return "operator";
+    if (stream.match(/^(?:==|!=|<=|>=|\.\.|[+*/%<>=-])/)) return "operator";
     if (stream.match(".")) {
       state.afterDot = true;
       return "punctuation";

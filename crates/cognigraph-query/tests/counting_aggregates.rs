@@ -159,7 +159,8 @@ fn another_function_is_refused_with_the_ones_there_are() {
         let query = format!("FOR d IN c COLLECT AGGREGATE n = {function}(d.x) RETURN n");
         parse_and_plan(&query).expect_err(&query).to_string()
     };
-    let known = "AGGREGATE takes SUM, AVG, MIN, MAX, COUNT, COUNT_DISTINCT or UNIQUE";
+    let known = "AGGREGATE takes SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, VARIANCE, \
+                 VARIANCE_SAMPLE, STDDEV, STDDEV_SAMPLE, COUNT, COUNT_DISTINCT or UNIQUE";
     // A function of the language is not an unknown one.
     assert_eq!(
         refused("LENGTH"),
@@ -170,7 +171,7 @@ fn another_function_is_refused_with_the_ones_there_are() {
         format!("`COUNT_DISTINC` is not an aggregate: {known}; did you mean `COUNT_DISTINCT`?")
     );
     assert_eq!(
-        refused("STDDEV"),
-        format!("`STDDEV` is not an aggregate: {known}")
+        refused("HISTOGRAM"),
+        format!("`HISTOGRAM` is not an aggregate: {known}")
     );
 }

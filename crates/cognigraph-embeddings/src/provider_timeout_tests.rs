@@ -9,8 +9,10 @@ use serde_json::json;
 use super::retry_tests::{Reply, stub};
 use crate::{DEFAULT_REQUEST_TIMEOUT, EmbeddingProvider, RetryPolicy};
 
-const SHORT: Duration = Duration::from_millis(300);
-const SLOW: Duration = Duration::from_secs(3);
+/// Long enough for a request to reach the stub also on a machine that stalls.
+const SHORT: Duration = Duration::from_millis(1_500);
+/// Nobody waits for it.
+const SLOW: Duration = Duration::from_secs(60);
 
 fn once() -> RetryPolicy {
     RetryPolicy {
@@ -58,7 +60,7 @@ async fn an_ollama_request_stops_at_the_configured_timeout_and_says_so() {
     assert!(elapsed >= SHORT, "{elapsed:?}");
     assert!(elapsed < SLOW, "it waited for the slow answer: {elapsed:?}");
     assert!(
-        text.starts_with("Ollama embeddings request timed out after 300ms"),
+        text.starts_with("Ollama embeddings request timed out after 1.5s"),
         "{text}"
     );
     assert!(!text.contains("Is it running"), "{text}");
@@ -100,7 +102,7 @@ async fn an_openai_request_stops_at_the_configured_timeout_and_says_so() {
     let text = format!("{:#}", provider.embed(&["a"]).await.unwrap_err());
     assert!(started.elapsed() < SLOW, "{:?}", started.elapsed());
     assert!(
-        text.starts_with("OpenAI embeddings request timed out after 300ms"),
+        text.starts_with("OpenAI embeddings request timed out after 1.5s"),
         "{text}"
     );
 }
@@ -122,7 +124,7 @@ async fn a_gemini_request_stops_at_the_configured_timeout_and_says_so() {
     let text = format!("{:#}", provider.embed(&["a"]).await.unwrap_err());
     assert!(started.elapsed() < SLOW, "{:?}", started.elapsed());
     assert!(
-        text.starts_with("Gemini embeddings request timed out after 300ms"),
+        text.starts_with("Gemini embeddings request timed out after 1.5s"),
         "{text}"
     );
 }
@@ -142,5 +144,5 @@ async fn every_attempt_gets_the_whole_timeout_and_the_last_one_is_reported() {
         });
     let text = format!("{:#}", provider.embed(&["a"]).await.unwrap_err());
     assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
-    assert!(text.contains("timed out after 300ms"), "{text}");
+    assert!(text.contains("timed out after 1.5s"), "{text}");
 }
