@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
 use super::numeric::{exact_integer, number};
@@ -98,18 +100,51 @@ pub(super) fn fn_byte_length(args: &[Value]) -> Value {
     args[0].as_str().map_or(Value::Null, |s| json!(s.len()))
 }
 
-pub(super) fn fn_concat(args: &[Value]) -> Value {
+/// The text of a value that is not null; a list and an object have none.
+fn printed(value: &Value) -> Option<Cow<'_, str>> {
+    Some(match value {
+        Value::String(text) => Cow::Borrowed(text.as_str()),
+        Value::Number(number) => Cow::Owned(super::value::number_text(number)),
+        Value::Bool(true) => Cow::Borrowed("true"),
+        Value::Bool(false) => Cow::Borrowed("false"),
+        _ => return None,
+    })
+}
+
+/// The values one after the other, `separator` between them and the nulls left
+/// out. Every value adds a separator, so it stops with `None` before the text
+/// is longer than `limit` bytes.
+fn joined(separator: &str, values: &[Value], limit: u64) -> Option<Value> {
     let mut out = String::new();
-    for arg in args {
-        match arg {
-            Value::Null => {}
-            Value::String(s) => out.push_str(s),
-            Value::Number(n) => out.push_str(&super::value::number_text(n)),
-            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            _ => return Value::Null,
+    let mut between = "";
+    for value in values.iter().filter(|value| !value.is_null()) {
+        let Some(text) = printed(value) else {
+            return Some(Value::Null);
+        };
+        if (out.len() + between.len() + text.len()) as u64 > limit {
+            return None;
         }
+        out.push_str(between);
+        out.push_str(&text);
+        between = separator;
     }
-    json!(out)
+    Some(Value::String(out))
+}
+
+pub(super) fn fn_concat(args: &[Value]) -> Value {
+    joined("", args, u64::MAX).unwrap_or(Value::Null)
+}
+
+/// `CONCAT_SEPARATOR(separator, value, …)`: `CONCAT` with a text between the
+/// values. One list after the separator stands for its elements.
+pub(super) fn fn_concat_separator(args: &[Value], limit: u64) -> Option<Value> {
+    let Some(separator) = args[0].as_str() else {
+        return Some(Value::Null);
+    };
+    match &args[1..] {
+        [Value::Array(items)] => joined(separator, items, limit),
+        values => joined(separator, values, limit),
+    }
 }
 
 pub(super) fn fn_split(args: &[Value]) -> Value {
@@ -127,3 +162,7 @@ pub(super) fn fn_normalize_nfc(args: &[Value]) -> Value {
         .as_str()
         .map_or(Value::Null, |s| json!(s.nfc().collect::<String>()))
 }
+
+#[cfg(test)]
+#[path = "string_tests.rs"]
+mod tests;

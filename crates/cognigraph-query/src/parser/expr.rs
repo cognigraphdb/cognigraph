@@ -265,6 +265,7 @@ fn build_binary_op(pair: Pair<'_, Rule>) -> Result<BinaryOp, ParseError> {
         "-" => Ok(BinaryOp::Sub),
         "*" => Ok(BinaryOp::Mul),
         "/" => Ok(BinaryOp::Div),
+        "%" => Ok(BinaryOp::Rem),
         _ => Err(ParseError::new("unknown binary operator")),
     }
 }

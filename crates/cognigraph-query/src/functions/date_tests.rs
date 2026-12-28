@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// What is read from a text, with the offset it has there; the functions for
+/// the parts give those of the moment in UTC.
 fn parts(input: &str) -> Option<[i64; 7]> {
     parse_datetime(&json!(input)).map(|d| {
         [
@@ -11,7 +13,7 @@ fn parts(input: &str) -> Option<[i64; 7]> {
             i64::from(d.hour()),
             i64::from(d.minute()),
             i64::from(d.second()),
-            timestamp_millis(&d),
+            fn_date_timestamp(&[json!(input)]).as_i64().unwrap(),
         ]
     })
 }

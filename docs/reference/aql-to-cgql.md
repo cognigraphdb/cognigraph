@@ -21,8 +21,7 @@ directory into a new Native store.
 1. **Strings are double-quoted only.** `'single'` quotes are a parse error.
    Backticks quote collection and field names as in AQL, but not variables;
    the `´` quotes AQL also accepts are not supported.
-2. **No `LIKE`, no `=~`, no `%`.** Use `CONTAINS`, `STARTS_WITH`, `REGEX_TEST`;
-   there is no modulo operator.
+2. **No `LIKE`, no `=~`.** Use `CONTAINS`, `STARTS_WITH`, `REGEX_TEST`.
 3. **`LIMIT` takes literal integers or bind variables**, not expressions:
    `LIMIT @offset, @count` works (since v2.7.25); `LIMIT @n + 1` does not.
 4. **No `@@collection` bind variables.** Collection names are written in the
@@ -70,7 +69,7 @@ directory into a new Native store.
 | Multiple `FOR` (joins, nested loops) | same; no `JOIN` keyword in either | Supported (v2) |
 | `FOR x IN d.tags` (array un-nesting) | same | Supported |
 | `FOR x IN [1,2,3]`, `FOR x IN someVar` | same | Supported |
-| `FOR i IN 1..10` (numeric range) | not supported; `..` is traversal-only | Use an array literal or a stored list |
+| `FOR i IN 1..10` (numeric range) | `FOR i IN RANGE(1, 10)`; `..` is traversal-only | Rewrite. `RANGE(10, 1)` is empty: to count down give the step, `RANGE(10, 1, -1)` |
 | `LET x = expr` | same; positional — a `FILTER` cannot reference a later `LET` | Supported |
 | `LET rows = (FOR … RETURN …)` (subquery) | same; subquery always yields an array, nesting ≤ 4 | Supported |
 | Subquery in `FILTER`/`RETURN`/`SORT` expression | same, lifted into a `LET` automatically | Supported except in `COLLECT … INTO x = expr` and mutation operands |
@@ -85,7 +84,7 @@ directory into a new Native store.
 | `COLLECT k = expr` | same | Supported |
 | `COLLECT … FILTER … LET …` | same, over the names the `COLLECT` makes | Supported |
 | `FOR` or a second `COLLECT` after `COLLECT` | rejected | Put the grouping in a subquery: `FOR g IN (FOR … COLLECT … RETURN { … })` |
-| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNT_DISTINCT`, `UNIQUE` | `COUNT` counts a `null` and `COUNT_DISTINCT` takes it for one value, as in AQL. For `LENGTH` write `COUNT`, for `COUNT()` give an argument or use `WITH COUNT INTO`; for `SORTED_UNIQUE`, `VARIANCE` and `STDDEV` collect `INTO g = x` and compute after the `COLLECT`. With no grouping key and no rows, `SUM` is 0 where AQL gives null |
+| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `AVG`, `MIN`, `MAX`, `VARIANCE`, `VARIANCE_SAMPLE`, `STDDEV`, `STDDEV_SAMPLE`, `COUNT`, `COUNT_DISTINCT`, `UNIQUE`, and also `MEDIAN(x)` and `PERCENTILE(x, 95)` | `COUNT` counts a `null` and `COUNT_DISTINCT` takes it for one value, as in AQL. For `LENGTH` write `COUNT`, for `COUNT()` give an argument or use `WITH COUNT INTO`; for `SORTED_UNIQUE` write `UNIQUE` and `SORTED(u)` after the `COLLECT`. With no grouping key and no rows, `SUM` is 0 where AQL gives null |
 | `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported; without a key it returns one row, 0 when nothing matches |
 | `COLLECT … INTO groups` | same; bare `INTO` captures all in-scope variables, `INTO g = expr` a projection | Supported |
 | `COLLECT … INTO g KEEP a, b` | not supported | Use `INTO g = { a, b }` |
@@ -104,13 +103,14 @@ directory into a new Native store.
 | `IN` | same | Supported |
 | `NOT IN` | same | Supported |
 | `AND` `OR` `NOT`, `&&` `\|\|` `!` | word forms only | Rewrite symbols to words |
-| `+ - * /` | same | Supported |
-| `%` | none | Not supported; compute client-side or store the remainder |
+| `+ - * / %` | same; the remainder has the sign of the first number | Supported |
 | `? :` ternary | same | Supported |
 | `??` (null coalescing) | `COALESCE(a, b)` / `NOT_NULL(a, b)` | Rewrite |
 | `LIKE "a%"` | `STARTS_WITH(s, "a")`, `CONTAINS(s, "x")`, or `REGEX_TEST(s, "^a")` | Rewrite |
 | `=~` `!~` | `REGEX_TEST(s, pattern)` / `NOT REGEX_TEST(…)` | Rewrite |
-| `ALL ==`, `ANY ==`, `NONE ==`, `ALL IN`, `ANY IN`, `NONE IN` | none | `LENGTH((FOR x IN arr FILTER x == v RETURN 1)) > 0` |
+| `arr ANY == v`, `arr NONE == v` | `v IN arr`, `v NOT IN arr` | Rewrite |
+| `a ANY IN b`, `a NONE IN b`, `a ALL IN b` | `LENGTH(INTERSECTION(a, b)) > 0`, `LENGTH(INTERSECTION(a, b)) == 0`, `LENGTH(MINUS(a, b)) == 0` | Rewrite |
+| `arr ANY > v`, `arr ALL > v` and the other comparisons | `LENGTH((FOR x IN arr FILTER x > v RETURN 1)) > 0`, `LENGTH((FOR x IN arr FILTER NOT (x > v) RETURN 1)) == 0` | Rewrite |
 | `arr[*]`, `arr[*].attr`, `arr[*].items[*].name` | same; [what follows is read of each element](cgql.md), and what is not an array gives `[]` | Supported |
 | `arr[* FILTER … LIMIT … RETURN …]` | `(FOR x IN arr FILTER … LIMIT … RETURN …)` | Rewrite |
 | `arr[**]`, `arr[**].attr` | `FLATTEN(arr)`, `FLATTEN(arr)[*].attr` | Rewrite |
@@ -120,11 +120,12 @@ directory into a new Native store.
 | `arr["0"]`, `doc[0]` | `null` | Differs: AQL converts the index |
 | `` doc.`attr with spaces` `` | same; a backtick in a name is doubled | Supported |
 | `{ "quoted key": 1 }` | same | Supported |
-| `{ [expr]: 1 }` computed key | none | Not supported |
+| `{ [expr]: 1 }` computed key | `ZIP([expr], [1])`; with other fields `MERGE({ a: 1 }, ZIP([expr], [1]))` | Rewrite |
 | `{ x }` shorthand | same | Supported |
 | `'string'` | `"string"` | Rewrite |
-| `1e6`, `0x1F`, `.5` | not supported; digits with optional fraction only | Rewrite |
-| `1..5` range value | none outside traversal depth | Not supported |
+| `1e6` | same; a double | Supported |
+| `0x1F`, `.5` | not supported; write `31` and `0.5` | Rewrite |
+| `1..5` range value | `RANGE(1, 5)`; `5..1` is `RANGE(5, 1, -1)` | Rewrite |
 | `NOT a == b`, `! a == b` | `NOT a == b` is `NOT (a == b)` | Differs: AQL negates `a` first |
 | Null semantics: missing attribute → `null`, `null` is falsy | same | Supported |
 | Arithmetic on `null` or a missing attribute | `null`; write `COALESCE(x, 0)` for AQL's result | Differs: AQL reads `null` as 0 |
@@ -163,16 +164,23 @@ directory into a new Native store.
 Same name, same meaning (differences noted):
 
 `LENGTH`, `UPPER`, `LOWER`, `TRIM`, `CONTAINS`, `STARTS_WITH`, `SUBSTRING`
-(character-based), `CONCAT`, `SPLIT`, `ABS`, `FLOOR`, `CEIL`, `ROUND`
-(half-away-from-zero), `MIN`, `MAX`, `SUM`, `AVG` (AQL also spells it
-`AVERAGE`), `FIRST`, `LAST`, `UNIQUE`, `SORTED`, `SORTED_UNIQUE`, `SLICE`,
+(character-based), `CONCAT`, `CONCAT_SEPARATOR` (a list or an object among the
+values → `null`; AQL writes it as JSON), `SPLIT`, `REVERSE`, `ABS`, `FLOOR`,
+`CEIL`, `ROUND` (half-away-from-zero), `SQRT`, `POW`, `EXP`, `LOG`, `LOG10`,
+`MIN`, `MAX`, `SUM`, `AVG` (AQL also spells it `AVERAGE`), `MEDIAN`,
+`PERCENTILE`, `VARIANCE`, `VARIANCE_SAMPLE`, `STDDEV`, `STDDEV_SAMPLE`, `FIRST`,
+`LAST`, `UNIQUE`, `SORTED`, `SORTED_UNIQUE`, `SLICE`, `RANGE`, `POSITION`,
 `FLATTEN`, `INTERSECTION`, `MINUS`, `TO_NUMBER` (non-numeric → `null`, not
 `0`), `TO_STRING`, `TO_BOOL`, `REGEX_TEST`, `REGEX_REPLACE`, `NOT_NULL`,
 `IS_SAME_COLLECTION`, `PARSE_IDENTIFIER`, `DOCUMENT`, `HAS`, `MERGE`, `UNSET`,
 `KEEP` (a name that is not a string → `null`; AQL ignores a null and reads a
-number as text), `COSINE_SIMILARITY`,
+number as text), `ATTRIBUTES` and `VALUES` (always in the order of the names),
+`ZIP`, `COSINE_SIMILARITY`,
 `TYPENAME`, `DATE_YEAR`, `DATE_MONTH`, `DATE_DAY`, `DATE_HOUR`, `DATE_MINUTE`,
-`DATE_SECOND`, `DATE_TIMESTAMP`, `DATE_DIFF`, `DATE_ADD`.
+`DATE_SECOND`, `DATE_DAYOFWEEK`, `DATE_TRUNC` (units in full, `"month"` and not
+`"m"`; also `"week"` and `"quarter"`; the text ends in `+00:00`, not `.000Z`),
+`DATE_TIMESTAMP`, `DATE_DIFF`, `DATE_ADD`. Like AQL, a date function reads the
+parts of a time in UTC.
 
 Function names are case-insensitive. Unknown functions and wrong arity fail
 validation; wrong argument *types* yield `null` at run time rather than an
@@ -185,22 +193,33 @@ Rewrites:
 | `COUNT(x)` | `LENGTH(x)` |
 | `COUNT_DISTINCT(x)`, `COUNT_UNIQUE(x)` | `LENGTH(UNIQUE(x))`; in `AGGREGATE`, `COUNT_DISTINCT(x)` |
 | `LENGTH(collectionName)` (document count) | `LENGTH((FOR d IN coll RETURN 1))` or `COLLECT WITH COUNT INTO n` |
-| `AVERAGE(x)` | `AVG(x)` |
-| `CONCAT_SEPARATOR(sep, a, b)` | `CONCAT(a, sep, b)` |
+| `AVERAGE(x)`, `VARIANCE_POPULATION(x)`, `STDDEV_POPULATION(x)` | `AVG(x)`, `VARIANCE(x)`, `STDDEV(x)` |
 | `LIKE(s, pattern)` | `REGEX_TEST` / `CONTAINS` / `STARTS_WITH` |
 | `SUBSTRING_BYTES(s, offset, length, left, right)` | `BYTE_SPAN(s, offset, offset + length, left, right)`: it takes the end, not a length, and gives `null` where AQL counts a negative offset from the end or cuts at the end of the text |
-| `POSITION(arr, v)` | `v IN arr` (boolean only; no index) |
-| `APPEND(a, b)`, `PUSH`, `UNSHIFT`, `POP`, `SHIFT`, `REMOVE_VALUE`, `REMOVE_NTH`, `UNION`, `UNION_DISTINCT`, `OUTERSECTION` | none — build the array with a subquery: `(FOR x IN a RETURN x)`; `UNION` of two sources is two `FOR`s or a `LET` per side and `FLATTEN([a, b])` |
+| `APPEND(a, b)`, `UNION(a, b)` | `FLATTEN([a, b])` |
+| `UNION_DISTINCT(a, b)` | `UNIQUE(FLATTEN([a, b]))` |
+| `PUSH(a, x)`, `UNSHIFT(a, x)` | `FLATTEN([a, [x]])`, `FLATTEN([[x], a])` |
+| `POP(a)`, `SHIFT(a)` | `SLICE(a, 0, -1)`, `SLICE(a, 1)` |
+| `NTH(a, 2)` | `a[2]`; a negative index counts from the end |
+| `REMOVE_VALUE(a, v)` | `(FOR x IN a FILTER x != v RETURN x)` |
+| `OUTERSECTION(a, b)` | `FLATTEN([MINUS(a, b), MINUS(b, a)])` |
 | `MERGE_RECURSIVE(a, b)` | `MERGE(a, { inner: MERGE(a.inner, b.inner) })`, level by level |
-| `UNSET_RECURSIVE`, `KEEP_RECURSIVE`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |
+| `UNSET_RECURSIVE`, `KEEP_RECURSIVE`, `MATCHES` | none — project or compare the fields explicitly |
 | `DATE_NOW()` (ms) | `DATE_TIMESTAMP(NOW())` |
 | `DATE_ISO8601(x)` | `NOW()` is already RFC 3339; there is no formatter for arbitrary inputs |
-| `DATE_FORMAT`, `DATE_TRUNC`, `DATE_ROUND`, `DATE_DAYOFWEEK`, `DATE_ISOWEEK`, `DATE_DAYS_IN_MONTH` | none |
+| `DATE_FORMAT(d, "%yyyy-%mm")` | `SUBSTRING(DATE_TRUNC(d, "month"), 0, 7)`; other layouts are for the client |
+| `DATE_QUARTER(d)` | `FLOOR((DATE_MONTH(d) + 2) / 3)` |
+| `DATE_ROUND`, `DATE_ISOWEEK`, `DATE_DAYS_IN_MONTH` | none |
 | `DATE_DIFF(a, b, "d")` | `DATE_DIFF(a, b, "days")` — units are `days`, `hours`, `minutes`, `seconds` only; no `y`, `m`, `w`, `f` |
 | `DATE_ADD(d, 1, "month")` | none — calendar units are absent by design; `days`/`hours`/`minutes`/`seconds` only |
-| `RAND()`, `RANGE(a, b)`, `SHUFFLE` | none |
-| `SQRT`, `POW`, `EXP`, `LOG`, `SIN`, … , `MEDIAN`, `PERCENTILE`, `VARIANCE`, `STDDEV` | none — aggregate client-side or in Lua |
-| `SUBSTITUTE`, `REVERSE`, `LEFT`, `RIGHT`, `LTRIM`, `RTRIM`, `FIND_FIRST`, `CHAR_LENGTH`, `MD5`, `SHA1`, `UUID`, `TO_BASE64`, `JSON_PARSE`, `JSON_STRINGIFY` | none — `REGEX_REPLACE` covers substitution and trimming |
+| `RAND()`, `SHUFFLE` | none |
+| `LOG2(x)`, `EXP2(x)`, `SIN`, `COS` and the other angles | `LOG(x) / LOG(2)`, `POW(2, x)`; no trigonometry |
+| `SIGN(x)` | `x > 0 ? 1 : x < 0 ? -1 : 0` |
+| `LEFT(s, n)`, `RIGHT(s, n)` | `SUBSTRING(s, 0, n)`, `REVERSE(SUBSTRING(REVERSE(s), 0, n))` |
+| `LTRIM(s)`, `RTRIM(s)` | `REGEX_REPLACE(s, "^\\s+", "")`, `REGEX_REPLACE(s, "\\s+$", "")` |
+| `CHAR_LENGTH(s)` | `LENGTH(s)` |
+| `SUBSTITUTE(s, "a.b", "$c")` | `CONCAT_SEPARATOR("$c", SPLIT(s, "a.b"))`, which takes both texts as they are; `REGEX_REPLACE` reads the first as a pattern and `$` in the second as a group |
+| `FIND_FIRST`, `MD5`, `SHA1`, `UUID`, `TO_BASE64`, `JSON_PARSE`, `JSON_STRINGIFY` | none — compute them in the client |
 | `IS_NULL`, `IS_NUMBER`, `IS_STRING`, `IS_ARRAY`, `IS_OBJECT`, `IS_BOOL` | `x == null`, `TYPENAME(x) == "number"`, etc. |
 | `NOOPT`, `V8`, `SLEEP`, `ASSERT`, `WARN`, `FAIL` | none |
 | Geo functions (`GEO_DISTANCE`, `GEO_CONTAINS`, …) | none — store and filter bounding boxes explicitly |

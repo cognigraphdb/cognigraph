@@ -26,6 +26,10 @@ const FIELDS_PER_NODE: u64 = 6;
 /// table, besides the name and the value.
 const BINDING: u64 = 160;
 
+/// The most one result of a function may take where no budget applies: enough
+/// for any that is meant, and less than ends the process.
+pub(super) const UNBUDGETED_RESULT: u64 = 1 << 30;
+
 #[derive(Clone)]
 pub(super) struct MemoryMeter {
     max: Option<u64>,

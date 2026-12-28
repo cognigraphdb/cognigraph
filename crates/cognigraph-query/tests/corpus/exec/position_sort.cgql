@@ -1,0 +1,1 @@
+LET order = ["c", "a"] FOR d IN documents FILTER POSITION(order, d._key) SORT POSITION(order, d._key, true) RETURN d._key

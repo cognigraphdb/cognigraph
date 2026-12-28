@@ -18,9 +18,11 @@ const source = (path: string) => Bun.file(new URL(`../../../${path}`, import.met
 const styleOf = (word: string) => tokens(word)[0]?.[1];
 
 test("every function the engine registers is shown as a function", async () => {
-  const registry = await source("crates/cognigraph-query/src/functions/mod.rs");
-  const names = [...registry.matchAll(/^ {8}name: "([A-Z_]+)",$/gm)].map((match) => match[1]!);
-  expect(names.length).toBeGreaterThan(40);
+  const table = await source("crates/cognigraph-query/src/functions/table.rs");
+  // An entry too long for one line has its name on the next.
+  const names = [...table.matchAll(/^ {4}def\(\s*"([A-Z_0-9]+)",/gm)].map((match) => match[1]!);
+  expect(names.length).toBe(table.match(/^ {4}def\(/gm)!.length);
+  expect(names.length).toBeGreaterThan(70);
   const plain = styleOf("some_name");
   const known = styleOf("LENGTH");
   expect(known).not.toBe(plain);
@@ -28,12 +30,12 @@ test("every function the engine registers is shown as a function", async () => {
   // And nothing else: a word shown as a function should be callable.
   const module = await source("ui/src/lib/cgql-language.ts");
   const list = module.slice(module.indexOf("const functions"), module.indexOf("const parser"));
-  const shown = [...list.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]!);
+  const shown = [...list.matchAll(/"([A-Z_0-9]+)"/g)].map((match) => match[1]!);
   expect(shown.toSorted()).toEqual(names.toSorted());
 });
 
 test("every function AGGREGATE takes is shown as a word of the language", async () => {
-  const engine = await source("crates/cognigraph-query/src/functions/numeric.rs");
+  const engine = await source("crates/cognigraph-query/src/functions/aggregate.rs");
   const list = engine.match(/const AGGREGATES: \[&str; \d+\] = \[([^\]]+)\]/)![1]!;
   const names = [...list.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]!);
   expect(names).toContain("COUNT_DISTINCT");
@@ -77,6 +79,11 @@ test("a quoted name is one name", () => {
     expect(tokens(`FOR d IN ${name} RETURN d`)[3]).toEqual([name, tokens("items")[0]![1]]);
     expect(tokens(`d.${name}`).at(-1)).toEqual([name, tokens("d.title").at(-1)![1]]);
   }
+});
+
+test("every operator is shown as one", () => {
+  for (const operator of ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">="])
+    expect(tokens(`d.a ${operator} b`)[3]).toEqual([operator, styleOf("==")!]);
 });
 
 test("a search source is shown as a keyword", () => {

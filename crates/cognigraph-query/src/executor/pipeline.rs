@@ -19,23 +19,29 @@ pub(super) const RUNNING_BYTES: u64 = 48;
 /// its key: a slot of the set and an allocation.
 const KEY_BYTES: u64 = 64;
 
+/// What a number an aggregate keeps is charged: twice its size, for a list
+/// that doubles when it is full.
+const NUMBER_BYTES: u64 = 32;
+
 /// One aggregate of one group, and what has been counted for the values it
 /// keeps beyond [`RUNNING_BYTES`]. `MIN` and `MAX` keep a copy of an input,
 /// which may be a long string: the largest one the group has held is counted,
 /// so replacing it does not count it again. `COUNT_DISTINCT` and `UNIQUE`
-/// keep a key for each different value until the groups are made.
+/// keep a key for each different value, `MEDIAN` and `PERCENTILE` every
+/// number, until the groups are made.
+#[derive(Clone)]
 struct Aggregate {
     running: Option<Running>,
     value: u64,
-    keys: u64,
+    until_made: u64,
 }
 
 impl Aggregate {
-    fn new(function: &str) -> Self {
+    fn new(function: &str, rest: &[Value]) -> Self {
         Self {
-            running: Running::new(function),
+            running: Running::new(function, rest),
             value: 0,
-            keys: 0,
+            until_made: 0,
         }
     }
 
@@ -49,6 +55,10 @@ impl Aggregate {
         }
         match kept {
             Kept::Nothing => Ok(()),
+            Kept::Number => {
+                self.until_made += NUMBER_BYTES;
+                memory.retain(NUMBER_BYTES)
+            }
             Kept::Instead => {
                 let held = weight(value) - weight(&Value::Null);
                 let more = held.saturating_sub(self.value);
@@ -57,7 +67,7 @@ impl Aggregate {
             }
             Kept::Besides { key, copy } => {
                 let key = KEY_BYTES + key as u64;
-                self.keys += key;
+                self.until_made += key;
                 memory.retain(key + if copy { weight(value) } else { 0 })
             }
         }
@@ -66,7 +76,7 @@ impl Aggregate {
     /// The array built-ins are the same accumulators, so a group's value
     /// equals the function over its values.
     fn finish(self, memory: &MemoryMeter) -> Value {
-        memory.release(self.keys);
+        memory.release(self.until_made);
         self.running.map_or(Value::Null, Running::finish)
     }
 }
@@ -88,14 +98,20 @@ pub(super) fn collect_rows(
     let mut group_index: std::collections::HashMap<Vec<u8>, usize> =
         std::collections::HashMap::new();
     let mut canonical = Vec::new();
-    let empty_group = |keys: Vec<Value>| -> Group {
-        let aggregates = collect
-            .aggregates
-            .iter()
-            .map(|agg| Aggregate::new(&agg.function))
-            .collect();
-        (keys, 0, aggregates, Vec::new())
-    };
+    // The arguments that are not of a row are the same for every group.
+    let unfed = collect
+        .aggregates
+        .iter()
+        .map(|agg| {
+            let rest = agg.rest.iter();
+            let rest = rest.map(|expr| eval_expr(expr, &Env::new(), &eval_ctx));
+            Ok(Aggregate::new(
+                &agg.function,
+                &rest.collect::<Result<Vec<_>, _>>()?,
+            ))
+        })
+        .collect::<Result<Vec<_>, ExecutionError>>()?;
+    let empty_group = |keys: Vec<Value>| -> Group { (keys, 0, unfed.clone(), Vec::new()) };
     // COLLECT reads every row: charged and timed like the stages before it.
     cx.charge_rows(rows.len() as u64)?;
     let metered = cx.memory.enabled();

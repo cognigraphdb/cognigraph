@@ -740,6 +740,8 @@ group's values to one of these functions, whose name may be in any case:
 |---|---|---|---|
 | `SUM` | the total, a double | what is not a number | `0.0` |
 | `AVG` | the mean, a double | what is not a number | `null` |
+| `MEDIAN`, `PERCENTILE` | the number in the middle, or below which a share of them lies; see [statistics](#statistics) | what is not a number | `null` |
+| `VARIANCE`, `VARIANCE_SAMPLE`, `STDDEV`, `STDDEV_SAMPLE` | how far they lie from their mean, a double | what is not a number | `null` |
 | `MIN`, `MAX` | the first and the last value in [`SORT`](#sort) order | `null` | `null` |
 | `COUNT` | how many values, an integer | nothing | `0` |
 | `COUNT_DISTINCT` | how many different values, an integer | nothing: `null` is one value | `0` |
@@ -757,9 +759,21 @@ FOR d IN docs
   RETURN { langs, tagged }
 ```
 
+`PERCENTILE` takes the share, and the method if it is not the default, after the
+value. They are one for the whole group, so each is a constant or a bind
+variable:
+
+```cgql
+FOR r IN requests
+  COLLECT route = r.route AGGREGATE p95 = PERCENTILE(r.ms, 95), typical = MEDIAN(r.ms)
+  SORT p95 DESC
+  RETURN { route, p95, typical }
+```
+
 Values are compared as `COLLECT` keys are, so `2` and `2.0` are one.
 `COUNT_DISTINCT` and `UNIQUE` keep a key for each different value of a group,
-which counts towards the [memory budget](#memory); no aggregate
+and `MEDIAN` and `PERCENTILE` every number (they are exact), which counts
+towards the [memory budget](#memory); no aggregate
 keeps the group's rows. Any other name is refused, with the list of these.
 
 ### Grouping without a binding
@@ -880,7 +894,7 @@ Supported operators, from highest to lowest precedence:
 | Precedence | Operators |
 |------------|-----------|
 | 1 | unary `-` |
-| 2 | `*`, `/` |
+| 2 | `*`, `/`, `%` |
 | 3 | `+`, `-` |
 | 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN` |
 | 5 | `NOT` |
@@ -910,6 +924,11 @@ operand is signed or unsigned, and `/` when it also leaves no remainder
 `9223372036854775808`. Otherwise the operation runs on doubles, where
 division by zero yields `null`. Unary `-` keeps an integer in the same
 range.
+
+`%` gives what is left over by a division, with the sign of the number before
+it: `7 % 3` is `1`, `-7 % 3` is `-1`, `7 % -3` is `1` and `5.5 % 2` is `1.5`. Of
+two integers it is always an exact integer; by zero it is `null`. For a result
+from `0` up to `n` whatever the sign, write `((x % n) + n) % n`.
 
 Arithmetic on `null` gives `null`: `d.price * 2` is `null` for a document
 without a `price`. Use `COALESCE(d.price, 0)` where a missing number counts as
@@ -956,11 +975,21 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `BYTE_SPAN(s, start, end[, left[, right]])` | 3–5 | the text from byte `start` up to byte `end`, in UTF-8, with up to `left` characters before it and `right` after it; see [byte spans](#byte-spans) |
 | `BYTE_LENGTH(s)` | 1 | length in UTF-8 bytes; non-string → null |
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
+| `CONCAT_SEPARATOR(sep, v, ...)` | 2+ | `CONCAT` with `sep` between the values; one array after `sep` stands for its elements (`CONCAT_SEPARATOR(", ", ["a", null, "b"])` is `"a, b"`); a null leaves no separator behind, an empty string does; a `sep` that is not a string → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
+| `REVERSE(v)` | 1 | an array's elements or a string's characters, last to first; else null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | an integer gives an integer, exact over the whole 64-bit range (`ABS(-5)` is `5`, `FLOOR(9007199254740993)` is itself); a double gives a double (`FLOOR(2.5)` is `2.0`); non-number → null; ROUND is half-away-from-zero |
+| `SQRT(n)` / `EXP(n)` / `LOG(n)` / `LOG10(n)` | 1 | square root, e to the power of `n`, natural and decimal logarithm, as a double; non-number → null, and so is the root of a negative number and the logarithm of zero or less |
+| `POW(base, exponent)` | 2 | of two integers an exact integer while 64 bits hold it (`POW(3, 39)`), otherwise a double (`POW(2, -1)` is `0.5`); non-number → null |
 | `MIN(arr)` / `MAX(arr)` | 1 | the first and the last element in the [`SORT`](#sort) order, nulls skipped, returned as given: numbers by exact value (an integer stays an integer, `MAX([2, 2.5])` is 2.5), strings by codepoint, so ISO dates in chronological order (`MIN(["2026-02-01", "2025-12-31"])` is `"2025-12-31"`); in a list of several types, bool < number < string < array < object; of equal values the first; none → null |
 | `SUM(arr)` | 1 | sum of numeric elements, as a double; integers are added exactly and the total is rounded once, so `SUM([9007199254740993, -9007199254740992])` is 1, and a total above 2^53 is the nearest double; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
 | `AVG(arr)` | 1 | mean of numeric elements, as a double, from the same total as `SUM`; none → null; never a negative zero |
+| `MEDIAN(arr)` | 1 | the middle one of the numeric elements; see [statistics](#statistics) |
+| `PERCENTILE(arr, p[, method])` | 2–3 | the number below which `p` percent of the numeric elements lie; see [statistics](#statistics) |
+| `VARIANCE(arr)` / `STDDEV(arr)` | 1 | variance and standard deviation of the numeric elements; see [statistics](#statistics) |
+| `VARIANCE_SAMPLE(arr)` / `STDDEV_SAMPLE(arr)` | 1 | the same of what they are a sample of; see [statistics](#statistics) |
+| `RANGE(start, stop[, step])` | 2–3 | an array of numbers from `start` to `stop`, both included; see [ranges](#ranges) |
+| `POSITION(arr, value[, as_index])` | 2–3 | whether an element equals `value`; with `true` the index of the first that does, from 0, and -1 for none. `SORT POSITION(["high", "low"], d.level, true)` sorts in the order of a list |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
 | `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
 | `SORTED(arr)` | 1 | ascending, in the SORT clause's order (without collation); non-array → null |
@@ -982,16 +1011,85 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `MERGE(obj, ...)` | 1+ | one object with the fields of all, the last value of each; shallow; one argument may be the array of the objects; see [objects](#objects) |
 | `UNSET(obj, name, ...)` | 2+ | the object without the named fields; names are strings or arrays of strings |
 | `KEEP(obj, name, ...)` | 2+ | the object with only the named fields; names as for `UNSET` |
+| `ATTRIBUTES(obj[, without_own[, sorted]])` | 1–3 | the names of the fields, sorted; with `true` without those that start with `_`. `sorted` is accepted and changes nothing |
+| `VALUES(obj[, without_own])` | 1–2 | the values of the fields, in the order of `ATTRIBUTES` |
+| `ZIP(names, values)` | 2 | the object with these fields: an array of strings and an array of as many values, else null; the last value of a name that comes twice |
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
 | `TYPENAME(v)` | 1 | "null", "bool", "number", "string", "array", "object" |
 | `NOW()` | 0 | UTC time as an RFC 3339 string, sampled once on first use and shared by all rows and lookup passes in that execution |
-| `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
+| `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component of the moment [in UTC](#dates); accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
+| `DATE_DAYOFWEEK(s)` | 1 | from 0 for Sunday to 6 for Saturday, in UTC |
+| `DATE_TRUNC(s, unit)` | 2 | the start of the unit the moment lies in, [in UTC](#dates), as an RFC 3339 string; unit: "year", "quarter", "month", "week" (from Monday), "day", "hour", "minute", "second", "millisecond", also in the plural |
 | `DATE_TIMESTAMP(s)` | 1 | unix epoch milliseconds |
 | `DATE_DIFF(from, to, unit)` | 3 | signed, fractional; unit: "days", "hours", "minutes", "seconds" |
 | `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A fractional amount is kept to the millisecond; an amount or result outside the supported range (years 0000–9999) → null |
 
 Arithmetic producing non-finite numbers (for example division by zero)
 yields `null`.
+
+### Statistics
+
+`MEDIAN`, `PERCENTILE`, the variances and the standard deviations take the
+numbers of an array, or of a group in [`AGGREGATE`](#aggregates), and skip
+everything else, as `SUM` and `AVG` do. Without a number they are `null`.
+
+| Of `[1, 2, 3, 10]` | Result | |
+|---|---|---|
+| `MEDIAN(xs)` | `2.5` | the mean of the middle two; of an odd number of values the middle one as it is |
+| `PERCENTILE(xs, 75)` | `3` | the first element with at least 75 percent of the values up to it |
+| `PERCENTILE(xs, 70, "interpolation")` | `6.5` | a double that may lie between two elements |
+| `VARIANCE(xs)`, `STDDEV(xs)` | `12.5`, `3.5355…` | of exactly these values: the squared distances from the mean over their number |
+| `VARIANCE_SAMPLE(xs)`, `STDDEV_SAMPLE(xs)` | `16.66…`, `4.0824…` | of what they are a sample of: over one less than their number, so `null` for a single value |
+
+- The share of `PERCENTILE` is a number from 0, the least value, to 100, the
+  largest. Any other share or method gives `null`. The default method is
+  `"rank"`; `"interpolation"` divides the values into one more step than there
+  are values, so that the first and the last step give the least and the largest.
+- The result does not depend on the order of the values, but for the last digits
+  of a variance.
+- The variances are computed from the distances to one of the values, so they
+  stay right for large numbers close to each other, such as timestamps.
+
+### Ranges
+
+`RANGE(1, 5)` is `[1, 2, 3, 4, 5]`. With a third argument it counts in steps of
+that size: `RANGE(0, 1, 0.25)` is `[0.0, 0.25, 0.5, 0.75, 1.0]` and
+`RANGE(3, 1, -1)` is `[3, 2, 1]`.
+
+- When `start` lies past `stop` in the direction of the step, the range is
+  empty. `RANGE(1, 0)` is `[]`, so `FOR i IN RANGE(1, LENGTH(d.items))` makes no
+  row for an empty list.
+- Without a step the ends are cut to whole numbers. With one, whole numbers stay
+  integers as long as `start` and `step` are integers.
+- Fractions are doubles, and no number of a range lies past `stop`. So
+  `RANGE(0, 1.7, 0.1)` ends at `1.6`: 17 times 0.1 is a little more than 1.7.
+  For a list that surely ends where it should, count in whole numbers:
+  `(FOR i IN RANGE(0, 17) RETURN i / 10)`.
+- A step of zero, or an argument that is not a number, gives `null`; so does an
+  end that 64 bits do not hold, in a range without a step.
+- A range counts [32 bytes a number](#memory) and is refused before it is made
+  when it would pass the memory budget.
+
+### Dates
+
+A date function takes an RFC 3339 time with its offset, or a `YYYY-MM-DD` date,
+which is the start of that day in UTC. `DATE_YEAR` to `DATE_SECOND`,
+`DATE_DAYOFWEEK` and `DATE_TRUNC` read the moment in UTC, so the same moment has
+the same month however it is written: `"2026-02-28T23:00:00-05:00"` is in March.
+
+```cgql
+FOR o IN orders
+  COLLECT month = DATE_TRUNC(o.placed_at, "month") AGGREGATE total = SUM(o.total)
+  SORT month
+  RETURN { month, total }
+```
+
+- `DATE_TRUNC` gives a string such as `"2026-03-01T00:00:00+00:00"`, which other
+  date functions take and which sorts in the order of time.
+- For the calendar of a place with a fixed offset, shift the moment first:
+  `DATE_TRUNC(DATE_ADD(d.at, 2, "hours"), "day")`.
+- `DATE_ADD` keeps the offset its argument is written with.
+- A moment whose year in UTC is not one of 0000–9999 has no parts: `null`.
 
 ### Mixed numeric totals
 
@@ -1222,7 +1320,8 @@ starts after the budget is spent: it is checked before each scan, each
 traversal and each `VECTOR_SEARCH` or `TEXT_SEARCH`, in subqueries too, so a query whose
 parsing and planning used up the budget starts no read, and a query that
 runs out of time during one read stops there instead of starting the next. Each built-in takes time about linear in the size of
-its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
+its arguments, or of its result for `RANGE` and `CONCAT_SEPARATOR`, except
+`SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
 `REGEX_TEST` and `REGEX_REPLACE` (pattern size times text length), so one
 call on arguments inside the memory budget ends in time set by their size.
 `UNIQUE`, `INTERSECTION` and `MINUS` hash their values to get there.
@@ -1336,7 +1435,8 @@ field map is allocated a node at a time.
   fails before its own row is written, and earlier rows stay written), the
   rows a subquery
   builds, which are returned when the subquery finishes, the keys by which
-  `COUNT_DISTINCT` and `UNIQUE` tell values apart, and the rows of a
+  `COUNT_DISTINCT` and `UNIQUE` tell values apart, the numbers of `MEDIAN`
+  and `PERCENTILE` in `AGGREGATE` (32 bytes each), and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - Kept for one row of a mutation, whichever kind it is, and only when
   `RETURN` uses them: `OLD`, the stored document, until the row is done, and
@@ -1356,8 +1456,10 @@ field map is allocated a node at a time.
 - While one expression is evaluated, every variable, attribute, bind
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops
-  `CONCAT(a, a, a, …)` chains, nested array literals and `REGEX_REPLACE`
-  with a large replacement before the oversized value exists. The list on
+  `CONCAT(a, a, a, …)` chains and nested array literals. `RANGE`,
+  `CONCAT_SEPARATOR` and `REGEX_REPLACE`, whose results can be far larger than
+  their arguments, stop before the oversized value exists; with the budget
+  switched off, each of their results may still take at most 1 GiB. The list on
   the right of `IN` is read where it is, not copied, and is not counted.
 
 The documents a scan fetches are counted when they arrive, whether the
@@ -2157,6 +2259,7 @@ Still unsupported:
 - string interpolation
 - block comments
 - quoted variable names (collections and fields can be [quoted](#names))
-- computed object keys (`{ [expr]: 1 }`) and ranges in brackets (`xs[1..3]`)
+- computed object keys (`{ [expr]: 1 }`; use `ZIP([expr], [1])`), ranges in
+  brackets (`xs[1..3]`; use `SLICE`) and `1..3` as a value (use `RANGE(1, 3)`)
 - wildcard projections
 - backend-specific storage hints

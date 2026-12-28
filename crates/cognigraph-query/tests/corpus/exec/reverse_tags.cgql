@@ -1,0 +1,1 @@
+FOR d IN documents FILTER d._key == "a" RETURN [REVERSE(d.tags), REVERSE(d.title), POW(d.score, 2), SQRT(d.score * 2)]

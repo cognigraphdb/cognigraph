@@ -3,6 +3,12 @@ use std::collections::HashSet;
 use cognigraph_core::{NumberIdentity, value_order as total_order, values_equal};
 use serde_json::{Value, json};
 
+/// An argument that may be left out and turns something on. `None` when it is
+/// given and is neither true nor false.
+pub(super) fn flag(args: &[Value], index: usize) -> Option<bool> {
+    args.get(index).map_or(Some(false), Value::as_bool)
+}
+
 pub(super) fn fn_length(args: &[Value]) -> Value {
     match &args[0] {
         Value::String(s) => json!(s.chars().count()),

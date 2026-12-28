@@ -11,7 +11,7 @@ use crate::functions::{self, exact_integer, integer_value};
 
 use super::access::{Indexes, eval_expand, eval_field, eval_index};
 use super::depth::check_depth;
-use super::memory::MemoryMeter;
+use super::memory::{MemoryMeter, UNBUDGETED_RESULT};
 use super::{BindVars, Binding, Deadline, Env, ExecutionError};
 
 /// Documents `DOCUMENT()` may read.
@@ -430,7 +430,7 @@ fn eval_binary(
         BinaryOp::And | BinaryOp::Or | BinaryOp::In => {
             unreachable!("handled before operand evaluation")
         }
-        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
             arithmetic(op, &left_value, &right_value)
         }
     }
@@ -439,7 +439,7 @@ fn eval_binary(
 /// Integer operands give an integer result while it is exact: a result
 /// between -2^63 and 2^64 - 1, whichever 64-bit kind each operand is, and a
 /// division only when it leaves no remainder. Anything else is computed as
-/// doubles, where a division by zero yields null.
+/// doubles, where a division by zero yields null, and so does its remainder.
 ///
 /// A null operand gives null, once the other one is known to be null or a
 /// number: a missing field is no reason to fail the query, a string is.
@@ -452,6 +452,7 @@ fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, Execut
             BinaryOp::Add => a.checked_add(b),
             BinaryOp::Sub => a.checked_sub(b),
             BinaryOp::Mul => a.checked_mul(b),
+            BinaryOp::Rem => a.checked_rem(b),
             _ if a.checked_rem(b) == Some(0) => a.checked_div(b),
             _ => None,
         };
@@ -463,6 +464,8 @@ fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, Execut
         BinaryOp::Add => l + r,
         BinaryOp::Sub => l - r,
         BinaryOp::Mul => l * r,
+        // Nothing left of a negative number is a plain zero.
+        BinaryOp::Rem => l % r + 0.0,
         _ => l / r,
     }))
 }
@@ -512,7 +515,9 @@ fn eval_function(
         return Err(ExecutionError::UnsupportedFunction(name.to_string()));
     };
     if name.eq_ignore_ascii_case("NOW") {
-        let value = ctx.now.get_or_init(|| def.call(Vec::new()));
+        let value = ctx
+            .now
+            .get_or_init(|| def.call_within(Vec::new(), u64::MAX).unwrap_or_default());
         if let Some(memory) = ctx.memory {
             memory.read_value(value)?;
         }
@@ -537,17 +542,13 @@ fn eval_function(
         .map(|arg| eval_node(arg, env, ctx))
         .collect::<Result<Vec<_>, _>>()?;
     let Some(memory) = ctx.memory else {
-        return Ok(def.call(values));
+        return def
+            .call_within(values, UNBUDGETED_RESULT)
+            .ok_or(ExecutionError::MemoryBudgetExceeded(UNBUDGETED_RESULT));
     };
-    // The one built-in whose result can be far larger than its arguments.
-    if name.eq_ignore_ascii_case("REGEX_REPLACE") {
-        let limit = memory.remaining();
-        let replaced =
-            functions::regex_replace_bounded(&values, limit).ok_or_else(|| memory.exceeded())?;
-        memory.read_value(&replaced)?;
-        return Ok(replaced);
-    }
-    let result = def.call(values);
+    let result = def
+        .call_within(values, memory.remaining())
+        .ok_or_else(|| memory.exceeded())?;
     memory.read_value(&result)?;
     Ok(result)
 }

@@ -63,15 +63,10 @@ pub(super) fn fn_regex_test(args: &[Value]) -> Value {
 
 /// `REGEX_REPLACE(text, pattern, replacement [, case_insensitive])` → string.
 /// Replaces every match; `$1`/`${name}` in the replacement refer to groups.
-pub(super) fn fn_regex_replace(args: &[Value]) -> Value {
-    regex_replace_bounded(args, u64::MAX).unwrap_or(Value::Null)
-}
-
-/// `REGEX_REPLACE` with an output ceiling: `None` when the result would pass
-/// `limit` bytes. A replacement can multiply a text (every match becomes the
-/// replacement), so the executor passes what is left of the query's memory
-/// budget and stops before the oversized string exists.
-pub(crate) fn regex_replace_bounded(args: &[Value], limit: u64) -> Option<Value> {
+///
+/// A replacement can multiply a text (every match becomes the replacement), so
+/// it stops with `None` before a string of more than `limit` bytes exists.
+pub(super) fn fn_regex_replace(args: &[Value], limit: u64) -> Option<Value> {
     let (Some(text), Some(pattern), Some(replacement)) =
         (args[0].as_str(), args[1].as_str(), args[2].as_str())
     else {

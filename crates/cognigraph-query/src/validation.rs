@@ -194,6 +194,11 @@ pub enum ValidationError {
         nearest: Option<&'static str>,
     },
 
+    #[error(
+        "`{0}` in AGGREGATE takes one value per row, its first argument; the others are for the whole group: write a constant or a bind variable"
+    )]
+    AggregateArgument(&'static str),
+
     #[error("function `{name}` expects {expected} argument(s), got {got}")]
     FunctionArity {
         name: String,
@@ -338,6 +343,38 @@ fn validate_level(
     validate_query_tail(query, options, scope)
 }
 
+/// An aggregate is a function like any other, but for all of its arguments
+/// except the first, which say how to reduce the group and not what is in it.
+fn validate_aggregate(aggregate: &AggregateBinding) -> Result<(), ValidationError> {
+    let function = &aggregate.function;
+    let Some(name) = functions::aggregate_name(function) else {
+        return Err(ValidationError::UnknownAggregate {
+            name: function.clone(),
+            nearest: nearest(function, functions::AGGREGATES),
+        });
+    };
+    let got = 1 + aggregate.rest.len();
+    // `COUNT` and `COUNT_DISTINCT` are aggregates only and take the value.
+    let def = functions::lookup(name);
+    if !def.map_or(got == 1, |def| def.takes(got)) {
+        return Err(ValidationError::FunctionArity {
+            name: name.to_string(),
+            expected: def.map_or_else(|| "1".to_string(), |def| def.arity_description()),
+            got,
+        });
+    }
+    let constant = |expr: &Expr| {
+        matches!(
+            expr,
+            Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null | Expr::BindVar(_)
+        )
+    };
+    if !aggregate.rest.iter().all(constant) {
+        return Err(ValidationError::AggregateArgument(name));
+    }
+    Ok(())
+}
+
 /// Returns the names the COLLECT makes.
 fn validate_collect(collect: &CollectClause, scope: &Scope) -> Result<Scope, ValidationError> {
     let mut groups = Scope::default();
@@ -346,13 +383,7 @@ fn validate_collect(collect: &CollectClause, scope: &Scope) -> Result<Scope, Val
         groups.bind(&binding.name)?;
     }
     for aggregate in &collect.aggregates {
-        let function = &aggregate.function;
-        if functions::Running::new(function).is_none() {
-            return Err(ValidationError::UnknownAggregate {
-                name: function.clone(),
-                nearest: nearest(function, functions::AGGREGATES),
-            });
-        }
+        validate_aggregate(aggregate)?;
         validate_expr(&aggregate.expr, scope)?;
         groups.bind(&aggregate.name)?;
     }
@@ -710,7 +741,7 @@ fn validate_expr(expr: &Expr, scope: &Scope) -> Result<(), ValidationError> {
                     nearest: nearest(name, functions::FUNCTIONS.iter().map(|f| f.name)),
                 });
             };
-            if args.len() < def.min_args || def.max_args.is_some_and(|max| args.len() > max) {
+            if !def.takes(args.len()) {
                 return Err(ValidationError::FunctionArity {
                     name: def.name.to_string(),
                     expected: def.arity_description(),
