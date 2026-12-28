@@ -20,11 +20,19 @@ async fn run(
     query: &str,
     max_memory_bytes: Option<u64>,
 ) -> Result<Vec<Value>, ExecutionError> {
+    run_with(backend, query, HashMap::new(), max_memory_bytes).await
+}
+
+async fn run_with(
+    backend: &NativeBackend,
+    query: &str,
+    binds: HashMap<String, Value>,
+    max_memory_bytes: Option<u64>,
+) -> Result<Vec<Value>, ExecutionError> {
     let budget = ExecutionBudget {
         max_memory_bytes,
         ..ExecutionBudget::unlimited()
     };
-    let binds = HashMap::new();
     let mode = QueryMode::ReadOnly;
     parse_and_execute_backend_with_options(query, backend, &binds, mode, budget).await
 }
@@ -92,6 +100,28 @@ async fn a_list_that_fits_is_counted_like_any_other() {
         run(&backend, two, Some(2 * MIB)).await,
         Ok(vec![json!(60_000)])
     );
+}
+
+#[tokio::test]
+async fn a_text_split_into_too_many_is_never_split() {
+    let backend = NativeBackend::new();
+    let split = async |separators: u64, budget| {
+        let binds = HashMap::from([("s".into(), json!("a".repeat(separators as usize)))]);
+        run_with(&backend, "RETURN LENGTH(SPLIT(@s, \"a\"))", binds, budget).await
+    };
+    // 48 bytes for each empty text of the list, and there is one more of them
+    // than there are separators.
+    let most = UNBUDGETED / 48;
+    assert_eq!(
+        split(most, None).await,
+        Err(ExecutionError::MemoryBudgetExceeded(UNBUDGETED))
+    );
+    assert_eq!(
+        split(MIB / 48, Some(MIB)).await,
+        Err(ExecutionError::MemoryBudgetExceeded(MIB))
+    );
+    // One that fits is counted once.
+    assert_eq!(split(20_000, Some(MIB)).await, Ok(vec![json!(20_001)]));
 }
 
 /// The smallest memory budget, to the kilobyte, under which `query` passes.

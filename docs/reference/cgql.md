@@ -1456,7 +1456,7 @@ field map is allocated a node at a time.
 - While one expression is evaluated, every variable, attribute, bind
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops
-  `CONCAT(a, a, a, …)` chains and nested array literals. `RANGE`,
+  `CONCAT(a, a, a, …)` chains and nested array literals. `RANGE`, `SPLIT`,
   `CONCAT_SEPARATOR` and `REGEX_REPLACE`, whose results can be far larger than
   their arguments, stop before the oversized value exists; with the budget
   switched off, each of their results may still take at most 1 GiB. The list on

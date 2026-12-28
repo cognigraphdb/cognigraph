@@ -147,13 +147,28 @@ pub(super) fn fn_concat_separator(args: &[Value], limit: u64) -> Option<Value> {
     }
 }
 
-pub(super) fn fn_split(args: &[Value]) -> Value {
-    match (args[0].as_str(), args[1].as_str()) {
-        (Some(s), Some(sep)) if !sep.is_empty() => {
-            json!(s.split(sep).collect::<Vec<_>>())
-        }
-        _ => Value::Null,
+/// What a text takes in a list besides its characters.
+const TEXT_BYTES: usize = 48;
+
+/// `SPLIT(text, separator)`: the texts between the separators. A list of more
+/// than `limit` bytes is not even begun.
+pub(super) fn fn_split(args: &[Value], limit: u64) -> Option<Value> {
+    let (Some(text), Some(separator)) = (args[0].as_str(), args[1].as_str()) else {
+        return Some(Value::Null);
+    };
+    if separator.is_empty() {
+        return Some(Value::Null);
     }
+    let list = |separators: usize| (separators + 1) * TEXT_BYTES + text.len();
+    // To count them takes as long as to find them, so it is done only for a
+    // text long enough to hold too many.
+    if list(text.len() / separator.len()) as u64 > limit {
+        let separators = text.matches(separator).count();
+        if (list(separators) - separators * separator.len()) as u64 > limit {
+            return None;
+        }
+    }
+    Some(text.split(separator).map(Value::from).collect())
 }
 
 pub(super) fn fn_normalize_nfc(args: &[Value]) -> Value {

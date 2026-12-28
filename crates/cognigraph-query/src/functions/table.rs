@@ -65,7 +65,7 @@ pub const FUNCTIONS: &[FunctionDef] = &[
     def("BYTE_LENGTH", 1, Some(1), Reads(fn_byte_length)),
     def("CONCAT", 1, None, Reads(fn_concat)),
     def("CONCAT_SEPARATOR", 2, None, Bounded(fn_concat_separator)),
-    def("SPLIT", 2, Some(2), Reads(fn_split)),
+    def("SPLIT", 2, Some(2), Bounded(fn_split)),
     def("ABS", 1, Some(1), Reads(fn_abs)),
     def("FLOOR", 1, Some(1), Reads(fn_floor)),
     def("CEIL", 1, Some(1), Reads(fn_ceil)),
