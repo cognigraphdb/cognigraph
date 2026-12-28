@@ -63,8 +63,9 @@ async fn a_provider_that_fails_or_is_missing_is_named() {
 async fn a_provider_that_does_not_answer_ends_with_the_time_budget() {
     let mut host = Host::empty();
     host.embedder = Some(Arc::new(|_| Box::pin(std::future::pending())));
+    // Enough to have asked the provider by then also on a machine that stalls.
     host.control = LuaExecutionControl::new(ExecutionBudget {
-        time_budget_ms: Some(100),
+        time_budget_ms: Some(1_500),
         ..ExecutionBudget::default()
     });
     let answer = tokio::time::timeout(

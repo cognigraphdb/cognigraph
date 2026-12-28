@@ -72,3 +72,57 @@ async fn callbacks_share_one_absolute_deadline() {
     .await
     .unwrap();
 }
+
+/// The time is up from now on.
+fn run_out(control: &LuaExecutionControl) {
+    *control.0.deadline.lock().unwrap() = Some(Instant::now());
+}
+
+/// The time runs out in the middle of the call, whatever the clock says.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_write_is_answered_when_the_time_ran_out_meanwhile() {
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let control = LuaExecutionControl::default();
+        control.start().unwrap();
+        let read = control.block_on(&handle, async { run_out(&control) });
+        assert!(matches!(read, Err(ScriptStop::TimeBudget)), "{read:?}");
+        let ended = control.finish();
+        assert!(matches!(ended, Err(ScriptStop::TimeBudget)), "{ended:?}");
+
+        control.start().unwrap();
+        let written = control.block_on_write(&handle, async {
+            run_out(&control);
+            7
+        });
+        assert_eq!(written.unwrap(), 7);
+        // Nothing is begun after it, neither a read nor a write.
+        let begun = AtomicBool::new(false);
+        let next = || async { begun.store(true, Ordering::SeqCst) };
+        let read = control.block_on(&handle, next());
+        assert!(matches!(read, Err(ScriptStop::TimeBudget)), "{read:?}");
+        let written = control.block_on_write(&handle, next());
+        assert!(
+            matches!(written, Err(ScriptStop::TimeBudget)),
+            "{written:?}"
+        );
+        assert!(!begun.load(Ordering::SeqCst));
+    })
+    .await
+    .unwrap();
+}
+
+/// A script that comes to its end right after a write that was late is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_that_has_written_ends_well_however_late() {
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let control = LuaExecutionControl::default();
+        control.start().unwrap();
+        let written = control.block_on_write(&handle, async { run_out(&control) });
+        written.unwrap();
+        control.finish().unwrap();
+    })
+    .await
+    .unwrap();
+}

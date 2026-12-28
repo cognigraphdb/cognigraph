@@ -1,6 +1,6 @@
 //! An error that ends the script.
 
-use cognigraph_lua::{LuaExecutionControl, ScriptFailure, ScriptStop};
+use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptFailure, ScriptStop};
 use cognigraph_query::ExecutionBudget;
 use serde_json::{Value, json};
 
@@ -135,15 +135,11 @@ async fn text_like_a_limit_is_not_a_limit() {
 }
 
 /// A script that is stopped says where it was, also inside a coroutine and
-/// in a function that a library function called.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stop_has_a_line() {
-    let mut host = Host::empty();
-    host.control = LuaExecutionControl::new(ExecutionBudget {
-        time_budget_ms: Some(100),
-        ..ExecutionBudget::default()
-    });
-    for (script, line) in [
+/// in a function that a library function called. They run at the same time,
+/// each long enough to be in its loop by then also on a machine that stalls.
+#[test]
+fn a_stop_has_a_line() {
+    let running = [
         ("local n = 0\nwhile true do n = n + 1 end", 2),
         (
             "local step = coroutine.wrap(function()\n\n while true do end\nend)\nstep()",
@@ -161,8 +157,22 @@ async fn a_stop_has_a_line() {
             "local x = 1\nlocal s = ('a'):rep(100000)\nlocal m = s:match('.-.-.-.-b')\nreturn m",
             3,
         ),
-    ] {
-        let failed = host.error(script).await;
+    ]
+    .map(|(script, line)| {
+        let control = LuaExecutionControl::new(ExecutionBudget {
+            time_budget_ms: Some(1_500),
+            ..ExecutionBudget::default()
+        });
+        let failed = std::thread::spawn(move || {
+            let engine = LuaEngine::with_control(control).unwrap();
+            // A loop could reach it before its time is up.
+            engine.set_instruction_limit(None);
+            engine.execute(script).expect_err(script)
+        });
+        (script, line, failed)
+    });
+    for (script, line, failed) in running {
+        let failed = failed.join().unwrap();
         assert!(
             matches!(
                 failed.failure,

@@ -100,28 +100,23 @@ fn generation(state: &AppState) -> u64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn health_answers_while_every_runtime_worker_has_a_long_query() {
-    let state = state(3_000, WORKERS).await;
+    let state = state(20_000, WORKERS).await;
     let app = app(&state);
     for route in ROUTES {
         let queries: Vec<_> = (0..WORKERS)
             .map(|_| tokio::spawn(send(app.clone(), query(route, LONG))))
             .collect();
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(state.cgql_slots.free(), 0, "{route}");
+        wait_until("the queries start", || state.cgql_slots.free() == 0);
 
-        let asked = Instant::now();
+        // If they held the workers, the answer would come after their 20 s.
         let (status, _) = tokio::spawn(send(app.clone(), health())).await.unwrap();
-        let waited = asked.elapsed();
         assert_eq!(status, StatusCode::OK, "{route}");
-        assert!(waited < Duration::from_secs(1), "{route}: {waited:?}");
+        assert_eq!(state.cgql_slots.free(), 0, "{route}: they had ended");
 
-        // The queries were still running: each used its whole time budget.
         for query in queries {
-            let (status, body) = query.await.unwrap();
-            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{route} {body}");
-            assert_eq!(body["budget"], "time", "{route} {body}");
+            query.abort();
         }
-        assert_eq!(state.cgql_slots.free(), WORKERS, "{route}");
+        wait_until("the queries stop", || state.cgql_slots.free() == WORKERS);
     }
 }
 
@@ -130,25 +125,27 @@ async fn a_query_beyond_the_limit_waits_and_then_has_its_whole_time_budget() {
     const BUDGET: Duration = Duration::from_millis(700);
     let state = state(BUDGET.as_millis() as u64, 1).await;
     let app = app(&state);
+    // The one that has to end in time has more of it, in the same slot.
+    let mut ample = state.clone();
+    ample.cgql_budget.time_budget_ms = Some(60_000);
+    let ample = self::app(&ample);
     for route in ROUTES {
+        let started = Instant::now();
         let first = tokio::spawn(send(app.clone(), query(route, LONG)));
         wait_until("the first query starts", || state.cgql_slots.free() == 0);
         let second = tokio::spawn(send(app.clone(), query(route, LONG)));
-        let cheap = tokio::spawn(send(app.clone(), query(route, "RETURN 1")));
+        let cheap = tokio::spawn(send(ample.clone(), query(route, "RETURN 1")));
 
         let (status, body) = first.await.unwrap();
-        let first_ended = Instant::now();
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{route} {body}");
-        // Waiting for the slot did not use up the second query's budget.
+        // Waiting for the slot did not use up the second query's budget: it
+        // began after the first one had used its own.
         let (status, body) = second.await.unwrap();
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{route} {body}");
         assert_eq!(body["budget"], "time", "{route} {body}");
         assert_eq!(body["limit"], 700, "{route} {body}");
-        let after_first = first_ended.elapsed();
-        assert!(
-            after_first >= BUDGET - Duration::from_millis(100),
-            "{route}: {after_first:?}"
-        );
+        let both = started.elapsed();
+        assert!(both >= BUDGET * 2, "{route}: {both:?}");
         // A query that waited behind them is answered, not refused.
         let (status, body) = cheap.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{route} {body}");

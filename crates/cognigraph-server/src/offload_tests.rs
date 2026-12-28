@@ -3,11 +3,13 @@
 //! request past its timeout answers 408 instead of waiting for the store.
 //!
 //! The store double blocks its thread inside the read calls, as the Native
-//! store does while it scans. Each test body runs on its own thread with two
-//! runtime workers; the waits are thread sleeps on purpose, because a
-//! runtime timer cannot fire while every worker is blocked.
+//! store does while it scans, until the test lets it go. Each test body runs
+//! on its own thread with two runtime workers; it waits without the runtime
+//! on purpose, because a runtime timer cannot fire while every worker is
+//! blocked.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -24,14 +26,62 @@ use tower::ServiceExt;
 use crate::state::AppState;
 
 const WORKERS: usize = 2;
-const STALL: Duration = Duration::from_millis(1_500);
+/// The store lets a call go after this also when the test cannot open its
+/// gate, as when the calls hold every worker.
+const STALL: Duration = Duration::from_secs(20);
 
 struct SlowBackend {
     inner: NativeBackend,
+    gate: Arc<Gate>,
 }
 
-fn stall() {
-    std::thread::sleep(STALL);
+/// Holds the store's calls while it is closed.
+#[derive(Default)]
+struct Gate {
+    now: Mutex<Now>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Now {
+    closed: bool,
+    held: usize,
+}
+
+impl Gate {
+    fn pass(&self) {
+        let mut now = self.now.lock().unwrap();
+        now.held += 1;
+        self.changed.notify_all();
+        let wait = self
+            .changed
+            .wait_timeout_while(now, STALL, |now| now.closed);
+        wait.unwrap().0.held -= 1;
+        self.changed.notify_all();
+    }
+
+    fn close(&self) {
+        self.now.lock().unwrap().closed = true;
+    }
+
+    /// Returns when nothing is held any more.
+    fn open(&self) {
+        self.now.lock().unwrap().closed = false;
+        self.changed.notify_all();
+        self.wait_for(0);
+    }
+
+    fn wait_for(&self, held: usize) {
+        let now = self.now.lock().unwrap();
+        let wait = self
+            .changed
+            .wait_timeout_while(now, STALL, |now| now.held != held);
+        assert!(!wait.unwrap().1.timed_out(), "never {held} calls");
+    }
+
+    fn held(&self) -> usize {
+        self.now.lock().unwrap().held
+    }
 }
 
 #[async_trait::async_trait]
@@ -66,7 +116,7 @@ impl GraphBackend for SlowBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
-        stall();
+        self.gate.pass();
         self.inner.list_documents(c, limit, offset).await
     }
     async fn list_documents_filtered(
@@ -82,11 +132,11 @@ impl GraphBackend for SlowBackend {
             .await
     }
     async fn export_snapshot(&self) -> Result<Value> {
-        stall();
+        self.gate.pass();
         self.inner.export_snapshot().await
     }
     async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
-        stall();
+        self.gate.pass();
         self.inner.export_snapshot_chunks().await
     }
     async fn create_edge(&self, c: &str, edge: Value) -> Result<DocumentId> {
@@ -103,11 +153,11 @@ impl GraphBackend for SlowBackend {
         self.inner.upsert_edge(c, from, to, relation, data).await
     }
     async fn get_edges(&self, c: &str, vertex: &str, direction: Direction) -> Result<Vec<Value>> {
-        stall();
+        self.gate.pass();
         self.inner.get_edges(c, vertex, direction).await
     }
     async fn traverse(&self, start: &str, opts: &TraversalOpts) -> Result<Vec<TraversalPath>> {
-        stall();
+        self.gate.pass();
         self.inner.traverse(start, opts).await
     }
     async fn vector_search(
@@ -116,7 +166,7 @@ impl GraphBackend for SlowBackend {
         vector: &[f64],
         opts: &VectorSearchOpts,
     ) -> Result<Vec<SearchHit>> {
-        stall();
+        self.gate.pass();
         self.inner.vector_search(c, vector, opts).await
     }
     async fn text_search(
@@ -126,7 +176,7 @@ impl GraphBackend for SlowBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        stall();
+        self.gate.pass();
         self.inner.text_search(c, query, fields, limit).await
     }
     async fn query(&self, query: &str, binds: HashMap<String, Value>) -> Result<Vec<Value>> {
@@ -152,7 +202,7 @@ impl cognigraph_embeddings::EmbeddingProvider for FixedEmbedder {
     }
 }
 
-async fn state() -> AppState {
+async fn state() -> (AppState, Arc<Gate>) {
     let inner = NativeBackend::new();
     for key in ["a", "b"] {
         inner
@@ -171,7 +221,12 @@ async fn state() -> AppState {
         .upsert_edge("document_relations", "docs/a", "docs/b", "LINKS", json!({}))
         .await
         .unwrap();
-    AppState::new(SlowBackend { inner }).with_embedder(FixedEmbedder)
+    let gate = Arc::new(Gate::default());
+    let backend = SlowBackend {
+        inner,
+        gate: gate.clone(),
+    };
+    (AppState::new(backend).with_embedder(FixedEmbedder), gate)
 }
 
 fn app(state: &AppState, timeout: Option<Duration>) -> Router {
@@ -272,25 +327,22 @@ fn slow_requests() -> Vec<SlowRequest> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn health_answers_while_every_worker_has_a_slow_backend_request() {
-    let state = state().await;
+    let (state, gate) = state().await;
     let app = app(&state, None);
     for (route, request) in slow_requests() {
+        gate.close();
         let slow: Vec<_> = (0..WORKERS)
             .map(|_| tokio::spawn(send(app.clone(), request())))
             .collect();
-        std::thread::sleep(Duration::from_millis(300));
+        gate.wait_for(WORKERS);
 
-        let asked = Instant::now();
         let status = tokio::spawn(send(app.clone(), get("/health")))
             .await
             .unwrap();
-        let waited = asked.elapsed();
         assert_eq!(status, StatusCode::OK, "{route}");
-        assert!(
-            waited < Duration::from_millis(700),
-            "{route}: health waited {waited:?} behind the store"
-        );
+        assert_eq!(gate.held(), WORKERS, "{route}: health waited for the store");
 
+        gate.open();
         for request in slow {
             assert_eq!(request.await.unwrap(), StatusCode::OK, "{route}");
         }
@@ -299,9 +351,10 @@ async fn health_answers_while_every_worker_has_a_slow_backend_request() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_past_its_timeout_answers_408_without_waiting_for_the_store() {
-    let state = state().await;
+    let (state, gate) = state().await;
     let app = app(&state, Some(Duration::from_millis(300)));
     for (route, request) in slow_requests() {
+        gate.close();
         let asked = Instant::now();
         let status = tokio::spawn(send(app.clone(), request())).await.unwrap();
         let waited = asked.elapsed();
@@ -310,5 +363,6 @@ async fn a_request_past_its_timeout_answers_408_without_waiting_for_the_store() 
             waited < STALL,
             "{route}: the timeout waited {waited:?} for the store"
         );
+        gate.open();
     }
 }

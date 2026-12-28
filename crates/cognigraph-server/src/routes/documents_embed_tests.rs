@@ -79,7 +79,7 @@ async fn stored(state: &AppState) -> usize {
         .unwrap_or(0)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_batch_stops_further_provider_calls() {
     let (state, started) = state(Duration::from_millis(100));
     let error = embed_documents(State(state.clone()), Json(request(items("fail"))))
@@ -105,7 +105,7 @@ async fn a_failed_batch_stops_further_provider_calls() {
     assert_eq!(stored(&state).await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_dropped_request_stops_further_provider_calls() {
     let (state, started) = state(Duration::from_millis(100));
     let request = embed_documents(State(state.clone()), Json(request(items("text 0"))));

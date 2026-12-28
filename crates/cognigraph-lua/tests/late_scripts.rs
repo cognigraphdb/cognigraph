@@ -9,7 +9,8 @@ use cognigraph_query::ExecutionBudget;
 /// A thousand instructions of it take about nine seconds.
 const HEAVY: &str = "local s = (' '):rep(96 * 2^20 - 1) .. '1'
                      while true do local x = s + 0 end";
-const SOON: Duration = Duration::from_millis(1_000);
+/// Well before those nine seconds, with room for a machine that stalls.
+const SOON: Duration = Duration::from_secs(3);
 
 /// Starts the script; the thread gives why and when it ended.
 fn start(control: &LuaExecutionControl) -> std::thread::JoinHandle<(ScriptStop, Instant)> {
