@@ -349,7 +349,10 @@ download.
    GitHub's runners, so a push from a checkout without the hook leaves the
    console's behaviour untested: install the hook first. The same holds for the
    platform smoke, the only check of both editions' server and CLI on Apple
-   Silicon: push from a Mac with it, or run `task platform-smoke` on one.
+   Silicon: push from a Mac with it, or run `task platform-smoke` on one. On
+   macOS it builds in a clean room (`scripts/lib/clean-room.ts`), which hides
+   home folders, Homebrew, installed applications, files Git ignores and the
+   network. A build that fails only there needs something this machine has.
    `docs/private/operations/ui-testing.md` covers Bun/Chromium setup and
    the browser suite's disposable Community/Enterprise scope.
 4. Re-check incoming PRs and the target remote head immediately before pushing,
