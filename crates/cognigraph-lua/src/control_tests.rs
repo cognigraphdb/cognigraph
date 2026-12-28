@@ -8,9 +8,19 @@ impl Drop for Dropped {
     }
 }
 
+/// For a call that nothing but a cancellation is to end: one that misses it
+/// ends with the time budget. Without one it would wait for ever, and the
+/// runtime of the test with it.
+fn ends_in_any_case() -> LuaExecutionControl {
+    LuaExecutionControl::new(ExecutionBudget {
+        time_budget_ms: Some(30_000),
+        ..ExecutionBudget::default()
+    })
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancellation_drops_a_pending_backend_future() {
-    let control = LuaExecutionControl::default();
+    let control = ends_in_any_case();
     control.start().unwrap();
     let worker_control = control.clone();
     let dropped = Arc::new(AtomicBool::new(false));
@@ -28,13 +38,45 @@ async fn cancellation_drops_a_pending_backend_future() {
     });
     ready.await.unwrap();
     control.cancel();
-    let err = tokio::time::timeout(Duration::from_secs(2), worker)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap_err();
-    assert!(err.contains("cancelled"));
+    let err = worker.await.unwrap().unwrap_err();
+    assert!(err.contains("cancelled"), "{err}");
     assert!(dropped.load(Ordering::SeqCst));
+}
+
+/// The thread that cancels may be held up after any of its steps. From the
+/// first one on, whoever sees that the script has to stop finds the reason.
+#[test]
+fn a_cancellation_that_has_begun_already_names_its_reason() {
+    let control = LuaExecutionControl::default();
+    control.start().unwrap();
+    assert!(!control.is_stopped());
+    control.0.cancellation.cancel();
+    assert!(control.is_stopped());
+    let looked = control.check();
+    assert!(matches!(looked, Err(ScriptStop::Cancelled)), "{looked:?}");
+    let ended = control.finish();
+    assert!(matches!(ended, Err(ScriptStop::Cancelled)), "{ended:?}");
+}
+
+/// The call is waiting already, or has not begun to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_finds_a_cancellation_before_it_and_during_it() {
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let control = ends_in_any_case();
+        control.start().unwrap();
+        let during = control.block_on(&handle, async {
+            control.cancel();
+            std::future::pending::<()>().await;
+        });
+        assert!(matches!(during, Err(ScriptStop::Cancelled)), "{during:?}");
+        let begun = AtomicBool::new(false);
+        let after = control.block_on(&handle, async { begun.store(true, Ordering::SeqCst) });
+        assert!(matches!(after, Err(ScriptStop::Cancelled)), "{after:?}");
+        assert!(!begun.load(Ordering::SeqCst));
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
