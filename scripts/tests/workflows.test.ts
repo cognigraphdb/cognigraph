@@ -142,31 +142,26 @@ describe("CI workflow", async () => {
     const required = job(flow, "required");
     expect(required.name).toBe("CI required");
     expect(required.if).toBe("always()");
-    expect(new Set(required.needs)).toEqual(new Set(["gates", "docker", "platforms"]));
-    const script = required.steps[0]?.run ?? "";
-    for (const event of ["pull_request", "push", "workflow_dispatch"]) {
-      for (const [gates, docker, platforms, expected] of [
-        ["success", "success", "success", 0],
-        ["failure", "success", "success", 1],
-        ["success", "failure", "success", 1],
-        ["cancelled", "success", "success", 1],
-        ["success", "skipped", "success", 1],
-        ["success", "success", "failure", 1],
-        ["success", "success", "cancelled", 1],
-        // Skipped Apple Silicon passes only on a push, which does not run it.
-        ["success", "success", "skipped", event === "push" ? 0 : 1],
-        ["failure", "success", "skipped", 1],
-      ] as const) {
-        const env = {
-          EVENT_NAME: event,
-          GATES_RESULT: gates,
-          DOCKER_RESULT: docker,
-          PLATFORMS_RESULT: platforms,
-        };
-        expect(shell(script, env), JSON.stringify(env)).toBe(expected);
+    // Every job that verifies something; publication comes after them.
+    const verifying = Object.keys(flow.jobs).filter(
+      (name) => !["publish", "required"].includes(name),
+    );
+    expect(verifying.sort()).toEqual(["docker", "gates"]);
+    expect([required.needs].flat().sort()).toEqual(verifying);
+    const step = required.steps[0];
+    // No event is let off: the check does not know which one it is.
+    expect(step?.env).toEqual({
+      GATES_RESULT: "${{ needs.gates.result }}",
+      DOCKER_RESULT: "${{ needs.docker.result }}",
+    });
+    const results = ["success", "failure", "cancelled", "skipped", ""];
+    for (const gates of results) {
+      for (const docker of results) {
+        const env = { GATES_RESULT: gates, DOCKER_RESULT: docker };
+        const passes = gates === "success" && docker === "success";
+        expect(shell(step?.run ?? "", env) === 0, JSON.stringify(env)).toBe(passes);
       }
     }
-    expect(required.steps[0]?.env?.EVENT_NAME).toBe("${{ github.event_name }}");
   });
 
   test("the docker job runs natively on both published platforms", () => {
@@ -222,19 +217,6 @@ describe("CI workflow", async () => {
   test("the docker job builds beside the gates; publication still needs both", () => {
     expect(job(flow, "docker").needs).toBeUndefined();
     expect(new Set([job(flow, "publish").needs].flat())).toEqual(new Set(["gates", "docker"]));
-  });
-
-  test("the Apple Silicon job builds and smokes both editions beside the gates", () => {
-    const platforms = job(flow, "platforms");
-    expect(platforms["runs-on"]).toBe("macos-15");
-    expect(Object.values(platforms.permissions ?? {}).every((value) => value === "read")).toBe(
-      true,
-    );
-    expect(runs(platforms)).toContain("task platform-smoke");
-    expect(platforms.needs).toBeUndefined();
-    // A push to develop or main is a merged pull request (both rulesets
-    // require one, up to date, with no bypass), whose run built this tree.
-    expect(platforms.if).toBe("github.event_name != 'push'");
   });
 
   test("a job installs Bun before it runs a Taskfile task that calls Bun", async () => {
@@ -407,9 +389,11 @@ describe("dependency drift", async () => {
 });
 
 describe("runner image", () => {
-  // Every Linux job runs on the reviewed Ubuntu image, never on a moving alias:
-  // the runner changes only through an edit of these files.
-  test("every Linux job and matrix leg names the pinned Ubuntu 26.04 image", async () => {
+  // Every job runs on the reviewed Ubuntu image, never on a moving alias: the
+  // runner changes only through an edit of these files. No job waits for a
+  // macOS runner, which GitHub often does not have; the push hook builds and
+  // smokes both editions on the Mac that pushes.
+  test("every job and matrix leg names the pinned Ubuntu 26.04 image", async () => {
     const names = [...new Bun.Glob("*.yml").scanSync(resolve(root, ".github/workflows"))].sort();
     expect(names.length).toBeGreaterThan(0);
     const labels: string[] = [];
@@ -424,9 +408,8 @@ describe("runner image", () => {
         }
       }
     }
-    const linux = labels.filter((l) => /: ubuntu/.test(l));
-    expect(linux.length).toBeGreaterThan(0);
-    const off = linux.filter((l) => !/: ubuntu-26\.04(-arm)?$/.test(l));
+    expect(labels.length).toBeGreaterThan(0);
+    const off = labels.filter((l) => !/: ubuntu-26\.04(-arm)?$/.test(l));
     expect(off).toEqual([]);
     expect(labels.some((l) => l.endsWith(": ubuntu-26.04-arm"))).toBe(true);
   });

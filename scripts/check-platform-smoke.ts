@@ -2,9 +2,10 @@
 //
 // Proves that each edition starts, reports `/health/database` readiness,
 // accepts an authenticated write, keeps it across a restart and answers the
-// CLI on the host's own platform (Apple Silicon macOS in CI, any developer
-// machine locally). No model provider, owned temporary stores, and existing
-// environment files are not loaded. The report lands under target/ci/platform/.
+// CLI on the host's own platform. `task ci` runs it on a developer's machine,
+// and with it the push hook: the one check of the command-line client built for
+// macOS. No model provider, owned temporary stores, and existing environment
+// files are not loaded. The report lands under target/ci/platform/.
 //
 // Usage: bun scripts/check-platform-smoke.ts [--output DIR]
 import { createHash } from "node:crypto";

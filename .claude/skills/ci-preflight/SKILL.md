@@ -21,8 +21,8 @@ run by its signature before changing any code.
 3. `task dependencies` and `task advisories` on the final candidate. Releases
    land daily; take the reported updates, bump the version and requalify.
 4. If the change touches `.github/workflows/`: `actionlint`, then check that
-   every tool a new step calls is installed on that job's runner image (a
-   macOS job has no Bun unless a step installs it). The local suites run on
+   every tool a new step calls is installed on that job's runner image (no
+   job has Bun or Task unless a step installs it). The local suites run on
    the developer's machine and do not prove the runner's environment.
 5. If a test or script reads directory listings, globs, hash maps or
    locale-sensitive comparisons: sort explicitly. macOS (APFS) returns
@@ -50,7 +50,7 @@ gh run view <id> --log-failed | grep -E '\(fail\)|Failed to run task|UPDATE |not
 
 | Signature | Cause | Action |
 |---|---|---|
-| Job `cancelled` after about 15 minutes with no steps and an empty `runner_name`; `CI required` fails | No hosted runner was assigned (most often `macos-15`) | `gh run rerun <id> --failed`. No code change |
+| Job `cancelled` after about 15 minutes with no steps and an empty `runner_name`; `CI required` fails | No hosted runner was assigned | `gh run rerun <id> --failed`. No code change |
 | `Dependency freshness blocks integration` with `UPDATE` lines | Upstream releases after the candidate was qualified | Take them on the branch with a version bump and the full push gate. A red scheduled run is the drift report doing its job |
 | `executable file not found`, exit 127 | The runner lacks a tool a step calls | Install it in the workflow step; run `actionlint` |
 | `(fail)` or a failed Rust test that passes locally | Platform difference (ordering, paths, locale) or a newer toolchain | Reproduce the exact command from the log; sort explicitly or update the toolchain; add a test that fixes the order |

@@ -102,46 +102,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  platforms:
-    name: Apple Silicon source build and smoke
-    # Not on a push: develop and main take changes only through pull requests
-    # that are up to date with their base, so the pull request's run already
-    # built this tree here. Two runs asking for a macOS runner at once left
-    # the push run without one until GitHub cancelled it.
-    if: github.event_name != 'push'
-    runs-on: macos-15
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install Task
-        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: 3.54.0
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: stable
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-      - name: Install Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: latest
-      - name: Build both editions and smoke the bare binaries on arm64 macOS
-        run: task platform-smoke
-      - name: Platform smoke report
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: platform-smoke-results
-          path: target/ci/platform/
-          if-no-files-found: ignore
-          retention-days: 7
-
   docker:
     name: Packaged editions and live Helm checks (${{ matrix.arch }})
     # Starts beside the gates: the image builds use nothing the gates job
@@ -259,7 +219,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [gates, docker, platforms]
+    needs: [gates, docker]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -267,11 +227,6 @@ jobs:
         env:
           GATES_RESULT: ${{ needs.gates.result }}
           DOCKER_RESULT: ${{ needs.docker.result }}
-          PLATFORMS_RESULT: ${{ needs.platforms.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           test "$GATES_RESULT" = success
           test "$DOCKER_RESULT" = success
-          # Apple Silicon is skipped only on a push (see the platforms job).
-          test "$PLATFORMS_RESULT" = success ||
-            { test "$PLATFORMS_RESULT" = skipped && test "$EVENT_NAME" = push; }

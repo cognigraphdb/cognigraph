@@ -33,10 +33,12 @@ tasks:
           elif [ -n "${COGNIGRAPH_RELEASE_TAG:-}" ]; then
             echo "for a release tag; its commit passed the gate when it was integrated."
           fi
-      # Why this run leaves the browser suite out; empty when it runs. The
-      # push hook runs both editions' suites on the machine that pushes, and a
-      # GitHub runner would repeat them on the same commit.
-      BROWSER_SKIPPED:
+      # Why this run leaves the platform smoke and the browser suite out; empty
+      # when it runs them. The push hook runs both on the machine that pushes.
+      # A GitHub runner would repeat the browser suites on the same commit. For
+      # the smoke it would need a Mac, which GitHub often does not have; the
+      # Linux builds are covered by the image checks.
+      LOCAL_SUITES_SKIPPED:
         sh: |
           if [ "${GITHUB_ACTIONS:-}" = true ]; then
             echo "on a GitHub runner; the push hook ran it before this commit was pushed."
@@ -65,11 +67,15 @@ tasks:
       - task: rust
       - task: helm
       - task: native
+      - task: platform-smoke
+        if: '[ -z "{{.LOCAL_SUITES_SKIPPED}}" ]'
+      - cmd: echo "Platform smoke not run {{.LOCAL_SUITES_SKIPPED}}"
+        if: '[ -n "{{.LOCAL_SUITES_SKIPPED}}" ]'
       - task: client
       - task: ui-browser
-        if: '[ -z "{{.BROWSER_SKIPPED}}" ]'
-      - cmd: echo "Browser suite not run {{.BROWSER_SKIPPED}}"
-        if: '[ -n "{{.BROWSER_SKIPPED}}" ]'
+        if: '[ -z "{{.LOCAL_SUITES_SKIPPED}}" ]'
+      - cmd: echo "Browser suite not run {{.LOCAL_SUITES_SKIPPED}}"
+        if: '[ -n "{{.LOCAL_SUITES_SKIPPED}}" ]'
 
   rust:
     desc: Clippy and tests for both editions; live-LLM loop tests stay off
