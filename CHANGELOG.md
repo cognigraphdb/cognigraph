@@ -3,6 +3,28 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.17.0 - 2026-12-28
+
+More functions in CGQL. One change is breaking: check queries that take the parts of a date
+from times stored with another offset than UTC. Stores need no migration.
+
+- **Breaking:** `DATE_YEAR`, `DATE_MONTH`, `DATE_DAY`, `DATE_HOUR`, `DATE_MINUTE` and
+  `DATE_SECOND` give the parts of the moment in UTC. They used to read the time as it was
+  written, so the same moment could fall into two different months.
+  `DATE_HOUR("2026-07-02T10:30:45+02:00")` is now 8 and was 10. For a local calendar shift the
+  moment first: `DATE_HOUR(DATE_ADD(d.at, 2, "hours"))`.
+- New: the remainder operator `%`, and the functions `SQRT`, `POW`, `EXP`, `LOG`, `LOG10`,
+  `RANGE`, `REVERSE`, `POSITION`, `ATTRIBUTES`, `VALUES`, `ZIP`, `CONCAT_SEPARATOR` and
+  `DATE_DAYOFWEEK`.
+- `DATE_TRUNC` gives the start of a year, quarter, month, week, day or a smaller unit, for
+  example to group by month.
+- New statistics, for a list and in `AGGREGATE`: `MEDIAN`, `PERCENTILE`, `VARIANCE`,
+  `VARIANCE_SAMPLE`, `STDDEV` and `STDDEV_SAMPLE`.
+- Fixed: `SPLIT` of a long text into very many parts could take many times the memory limit of
+  the query before it was refused. With the limit switched off, a result of `SPLIT` or
+  `REGEX_REPLACE` may now take at most 1 GiB.
+- Dependencies: `lru` 0.19.3 and `thiserror` 2.0.27, and two packages that only the build uses.
+
 ## v2.16.1 - 2026-12-27
 
 The first published release since 2.15.0. It contains 2.16.0, which has no images.
