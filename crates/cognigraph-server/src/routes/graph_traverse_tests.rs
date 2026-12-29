@@ -216,7 +216,7 @@ async fn what_the_route_cannot_follow_is_refused_and_says_why() {
 }
 
 /// `v/n0` to `v/n12` in a line, and a shorter way from `n0` to `n3` that is
-/// worth less.
+/// worth less. The edges have keys, since a traversal lists them by key.
 pub(super) async fn line() -> AppState {
     let state = AppState::new(NativeBackend::new());
     for n in 0..=12 {
@@ -224,9 +224,10 @@ pub(super) async fn line() -> AppState {
         state.backend.create_document("v", vertex).await.unwrap();
     }
     let steps = (0..12).map(|n| (n, n + 1, 1.0)).chain([(0, 3, 0.3)]);
-    for (from, to, confidence) in steps {
+    for (number, (from, to, confidence)) in steps.enumerate() {
         let edge = json!({
-            "_from": format!("v/n{from}"), "_to": format!("v/n{to}"), "confidence": confidence
+            "_key": format!("e{number:02}"), "_from": format!("v/n{from}"),
+            "_to": format!("v/n{to}"), "confidence": confidence
         });
         state.backend.create_edge("next", edge).await.unwrap();
     }
