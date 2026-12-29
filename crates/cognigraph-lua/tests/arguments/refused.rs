@@ -235,6 +235,26 @@ async fn a_wrong_option_is_refused_by_name() {
             "`prefer` needs a `target_vertex`",
         ),
         (
+            "graph.traverse('docs/a', { k = 2 })",
+            "`k` needs a `target_vertex`",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', k = -1 })",
+            "`k` is -1; it must be between 1 and 100",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', k = 0 })",
+            "`k` is 0; it must be between 1 and 100",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', k = 101 })",
+            "`k` is 101; it must be between 1 and 100",
+        ),
+        (
+            "graph.traverse('docs/a', { target_vertex = 'docs/b', k = 1.5 })",
+            "`k` must be a whole number",
+        ),
+        (
             "graph.traverse('docs/a', { target_vertex = 'docs/b', prefer = 'best' })",
             "`prefer` must be \"steps\" or \"score\", not \"best\"",
         ),

@@ -12,7 +12,7 @@ use super::NativeBackend;
 use super::adjacency::VISITED;
 use super::paged_tests::Database;
 use super::paged_traversal_move_tests::{block, render, traverse_around, uncached};
-use super::shortest::ALLOWED;
+use super::shortest_links::ALLOWED;
 
 fn to(target: &str, given: Value) -> TraversalOpts {
     let mut opts = json!({"edges": [{"collection": "e"}], "max_depth": 100,
@@ -152,9 +152,9 @@ fn it_gives_up_before_it_looks_at_too_many_links() {
         // others are the lists, one for each vertex it looks up.
         for (opts, needed, links) in [
             (to("v/b", json!({})), 54, 40),
-            // The same first. Then one of the four before `b` finds it, and
-            // the other three cannot do better.
-            (by_score("v/b"), 54 + 47, 40 + 37),
+            // All paths are worth the same, so from both ends nearly every
+            // link is read before one of them is the best for certain.
+            (by_score("v/b"), 110, 79),
         ] {
             ALLOWED.set(Some(needed));
             let (path, visited) = found(&backend, "v/a", &opts);
@@ -170,7 +170,7 @@ fn it_gives_up_before_it_looks_at_too_many_links() {
                     .contains("the search for a path from `v/a` to `v/b`"),
                 "{refused}"
             );
-            assert!(VISITED.get() < links, "{name}: {}", VISITED.get());
+            assert!(VISITED.get() <= links, "{name}: {}", VISITED.get());
             ALLOWED.set(None);
         }
     }
@@ -318,8 +318,8 @@ fn a_branch_that_cannot_win_is_not_followed() {
     for (name, backend) in stores(&db, &edges) {
         let path = vec!["v/a -near- v/b".to_string()];
         let opts = by_score("v/b");
-        // The one link into `b`, and the two out of `a`.
-        assert_eq!(found(&backend, "v/a", &opts), (path, 3), "{name}");
+        // The one link into `b` is all there is.
+        assert_eq!(found(&backend, "v/a", &opts), (path, 1), "{name}");
     }
 }
 

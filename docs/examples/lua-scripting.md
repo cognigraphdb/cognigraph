@@ -288,6 +288,7 @@ return found
 | `unique_vertices` | `"path"` (default) returns a document for every path that leads to it, `"global"` once |
 | `target_vertex` | Return only the [shortest path](../reference/cgql.md#shortest-path-between-two-documents) to this document, or an empty list. Not with `unique_vertices` |
 | `prefer` | With a `target_vertex`: `"steps"` (default) for the path with the fewest edges, `"score"` for the one with the highest score |
+| `k` | With a `target_vertex`: how many paths to return, from 1 to 100, [the best first](../reference/cgql.md#several-paths-between-two-documents); 1 by default |
 
 Every document within two steps, once, over two edge collections:
 

@@ -3,6 +3,24 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.18.0 - 2026-12-29
+
+Several paths between two documents, and paths by score in large graphs. Nothing is breaking
+and stores need no migration.
+
+- New: `FOR v, e, p IN 1..100 ANY @a TO @b knows OPTIONS { k: 3 }` returns the best three
+  paths, each as a row, the best first: by the number of edges, or with `prefer: "score"` by
+  score. No path repeats a document. `k` goes up to 100, and `POST /api/graph/traverse` and
+  `graph.traverse` in Lua take it too.
+- `prefer: "score"` now searches from both ends. In graphs with hundreds of thousands of edges
+  it answers where it stopped with an error before, and reads far fewer edges.
+- Where the best scores are all 0, or differ by less than one part in ten billion,
+  `prefer: "score"` may return another of these paths than before.
+- A search that stops at the limit of 250,000 edges takes a little longer than before. With
+  resident storage, so does a write that waits behind it.
+- Dependencies: `reqwest` 0.13.6, and `hyper-util` and `bitflags`, which other packages use.
+  The images are built with Rust 1.101.0.
+
 ## v2.17.0 - 2026-12-28
 
 More functions in CGQL. One change is breaking: check queries that take the parts of a date

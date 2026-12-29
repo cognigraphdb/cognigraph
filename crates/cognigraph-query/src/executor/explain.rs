@@ -210,9 +210,10 @@ fn describe_source(
             "kind": "traversal",
             "edges": edges.collect::<Vec<_>>(),
             "vars": vars,
-            // The one path to it is searched from both ends.
+            // The paths to it are searched from both ends.
             "target": ends.target.as_ref().map(render_end),
             "prefer": shown.prefer,
+            "k": shown.k,
             // Correlated ends resolve once per distinct pair of values during
             // the run instead of once before it — the single biggest thing to
             // know about what this traversal will cost.

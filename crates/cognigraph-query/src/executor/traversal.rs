@@ -11,8 +11,8 @@ use super::run::TraversalHit;
 use super::{ExecutionError, InMemoryDataset, shortest};
 
 /// A path on its way through the graph.
-pub(super) struct Walk {
-    pub current: String,
+struct Walk {
+    current: String,
     vertices: Vec<Value>,
     edges: Vec<Value>,
     /// The product of the edges' confidences.
@@ -20,14 +20,14 @@ pub(super) struct Walk {
 }
 
 /// One edge on from the end of a walk.
-pub(super) struct Step<'a> {
+struct Step<'a> {
     edge: &'a Value,
-    pub to: &'a str,
-    pub confidence: f64,
+    to: &'a str,
+    confidence: f64,
 }
 
 impl Walk {
-    pub fn from(dataset: &InMemoryDataset, start: &str) -> Self {
+    fn from(dataset: &InMemoryDataset, start: &str) -> Self {
         Self {
             current: start.to_string(),
             vertices: vec![vertex(dataset, start)],
@@ -37,7 +37,7 @@ impl Walk {
     }
 
     /// The edges to follow from here, in order, without the weak ones.
-    pub fn steps<'a>(&self, edges: &[Edges<'a>], opts: &TraversalOpts) -> Vec<Step<'a>> {
+    fn steps<'a>(&self, edges: &[Edges<'a>], opts: &TraversalOpts) -> Vec<Step<'a>> {
         let steps = edges.iter().flat_map(|edges| steps(edges, &self.current));
         let steps = steps.map(|(edge, to)| Step {
             edge,
@@ -52,7 +52,7 @@ impl Walk {
             .collect()
     }
 
-    pub fn then(&self, dataset: &InMemoryDataset, step: &Step) -> Self {
+    fn then(&self, dataset: &InMemoryDataset, step: &Step) -> Self {
         Self {
             current: step.to.to_string(),
             vertices: [&self.vertices[..], &[vertex(dataset, step.to)]].concat(),
@@ -64,10 +64,10 @@ impl Walk {
 
 /// The rows of an edge collection in `_key` order, and the direction they are
 /// followed in.
-pub(super) type Edges<'a> = (Vec<&'a Value>, Direction);
+type Edges<'a> = (Vec<&'a Value>, Direction);
 
 /// The edge collections that `opts` name, in their order.
-pub(super) fn edges<'a>(
+fn edges<'a>(
     dataset: &'a InMemoryDataset,
     opts: &TraversalOpts,
 ) -> Result<Vec<Edges<'a>>, ExecutionError> {
@@ -92,7 +92,7 @@ pub(super) fn hits(
     opts: &TraversalOpts,
 ) -> Result<Vec<TraversalHit>, ExecutionError> {
     match &opts.target {
-        Some(target) => shortest::path(dataset, start, target, opts),
+        Some(target) => shortest::paths(dataset, start, target, opts),
         None => walk(dataset, start, opts),
     }
 }
@@ -144,7 +144,7 @@ pub(super) fn walk(
     Ok(found)
 }
 
-pub(super) fn hit(walk: &Walk, path_decay: f64) -> TraversalHit {
+fn hit(walk: &Walk, path_decay: f64) -> TraversalHit {
     let path = json!({
         "vertices": walk.vertices,
         "edges": walk.edges,
@@ -160,7 +160,7 @@ pub(super) fn hit(walk: &Walk, path_decay: f64) -> TraversalHit {
 
 /// An edge's confidence in a path score: its numeric `confidence`, or 1.0
 /// when that is missing, null or not a number, as Native scores it.
-fn edge_confidence(edge: &Value) -> f64 {
+pub(super) fn edge_confidence(edge: &Value) -> f64 {
     edge.get("confidence")
         .and_then(Value::as_f64)
         .unwrap_or(1.0)

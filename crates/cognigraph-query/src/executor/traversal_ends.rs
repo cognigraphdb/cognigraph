@@ -85,15 +85,18 @@ impl EndIds {
 }
 
 impl EndIds {
-    /// Charge a search for one path before it starts: as one row, found or
-    /// not, because looking for it is what costs.
+    /// Charge a search for paths before it starts: as one row, found or not,
+    /// because looking for them is what costs.
     pub fn charge_search(&self, cx: &RunCx<'_>) -> Result<(), ExecutionError> {
         cx.charge(usize::from(self.target.is_some()))
     }
 
-    /// Charge what any other traversal has found.
+    /// Charge what was found, the first path to a target with its search.
     pub fn charge_paths(&self, found: usize, cx: &RunCx<'_>) -> Result<(), ExecutionError> {
-        cx.charge(if self.target.is_some() { 0 } else { found })
+        cx.charge(match self.target {
+            Some(_) => found.saturating_sub(1),
+            None => found,
+        })
     }
 }
 
@@ -121,6 +124,7 @@ pub(super) fn is_correlated(ends: &Ends) -> bool {
 pub(super) struct Route {
     opts: TraversalOpts,
     prefer: PreferredPath,
+    k: usize,
 }
 
 impl Route {
@@ -169,6 +173,7 @@ impl Route {
         Ok(Self {
             opts,
             prefer: options.prefer,
+            k: options.k,
         })
     }
 
@@ -177,6 +182,7 @@ impl Route {
         let target = ends.target.as_ref().map(|target| PathTarget {
             vertex: target.clone(),
             prefer: self.prefer,
+            k: self.k,
         });
         TraversalOpts {
             target,

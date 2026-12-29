@@ -170,6 +170,8 @@ fn to_may_be_a_start_a_target_and_a_collection_at_once() {
     }
 }
 
+const HOW_MANY: &str = "`k` takes a whole number from 1 to 100 or a bind variable";
+
 #[test]
 fn ranges_and_options_are_refused_by_name() {
     let query = |range: &str, to: &str, options: &str| {
@@ -227,10 +229,17 @@ fn ranges_and_options_are_refused_by_name() {
         ),
         (
             "1..5",
-            "TO @b",
+            "",
             "OPTIONS { k: 3 }",
-            "unknown traversal option `k`",
+            "`k` needs a target: it says how many paths to it are returned",
         ),
+        ("1..5", "TO @b", "OPTIONS { k: 0 }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: 101 }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: -1 }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: 2.5 }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: \"3\" }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: 1 + 2 }", HOW_MANY),
+        ("1..5", "TO @b", "OPTIONS { k: 3, k: 3 }", "`k`"),
         (
             "1..5",
             "TO 5",
@@ -275,6 +284,9 @@ fn ranges_and_options_are_refused_by_name() {
             "TO @b",
             "OPTIONS { prefer: @how, minConfidence: @least }",
         ),
+        ("1..5", "TO @b", "OPTIONS { k: 1 }"),
+        ("1..5", "TO @b", "OPTIONS { k: 100, prefer: \"score\" }"),
+        ("1..5", "TO @b", "OPTIONS { k: @many }"),
         ("1..10", "", ""),
     ] {
         let query = query(range, to, options);
@@ -300,6 +312,25 @@ fn a_bound_option_of_a_wrong_kind_is_refused_before_the_run() {
     for wrong in [json!("best"), json!(1), Value::Null] {
         let refused = run(wrong.clone()).unwrap_err();
         assert!(refused.contains("`prefer` takes"), "{wrong}: {refused}");
+    }
+}
+
+#[test]
+fn a_bound_number_of_paths_is_checked_before_the_run() {
+    let run = |ends: &str, many: Value| {
+        let binds = HashMap::from([("many".to_string(), many)]);
+        let query = format!("FOR v IN 1..5 OUTBOUND {ends} knows OPTIONS {{ k: @many }} RETURN v");
+        let data = InMemoryDataset::new()
+            .with_collection("n", vec![])
+            .with_collection("knows", vec![]);
+        parse_and_execute(&query, &data, &binds).map_err(|error| error.to_string())
+    };
+    for right in [1, 100] {
+        assert_eq!(run("\"n/a\" TO \"n/b\"", json!(right)), Ok(vec![]));
+    }
+    for wrong in [json!(0), json!(101), json!(1.5), json!("1"), Value::Null] {
+        let refused = run("\"n/a\" TO \"n/b\"", wrong.clone()).unwrap_err();
+        assert!(refused.contains(HOW_MANY), "{wrong}: {refused}");
     }
 }
 
@@ -399,10 +430,24 @@ fn explained(query: &str) -> Value {
         .with_collection("n", vec![])
         .with_collection("knows", vec![]);
     let binds = ["a", "b", "u", "how"].map(|name| (name.to_string(), json!("steps")));
-    let rows = parse_and_execute(query, &data, &HashMap::from(binds)).unwrap();
+    let mut binds = HashMap::from(binds);
+    binds.insert("n".into(), json!(2));
+    let rows = parse_and_execute(query, &data, &binds).unwrap();
     let sites = rows[0]["sources"].as_array().unwrap();
     let found = sites.iter().find(|site| site["kind"] == "traversal");
     found.unwrap().clone()
+}
+
+#[test]
+fn explain_shows_how_many_paths() {
+    let shown = |to: &str, options: &str| {
+        let query = format!("EXPLAIN FOR v IN 1..5 OUTBOUND @a {to} knows {options} RETURN v");
+        explained(&query)["k"].clone()
+    };
+    assert_eq!(shown("TO @b", ""), 1);
+    assert_eq!(shown("TO @b", "OPTIONS { k: 3 }"), 3);
+    assert_eq!(shown("TO @b", "OPTIONS { k: @n }"), "@n");
+    assert_eq!(shown("", ""), Value::Null);
 }
 
 #[test]

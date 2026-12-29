@@ -48,9 +48,9 @@ Releases published from 2.9.24 on are multi-architecture images for
 hosts runs a native image. The earlier published tags, 2.7.11 and 2.7.14,
 are `linux/amd64` only and need `--platform linux/amd64` on ARM hosts. The
 2.9.21 tags are an incomplete publication; do not use them. Both
-editions are also built from source and smoke-tested on arm64 macOS in CI. `latest` follows the current
-stable release; use a numbered tag or digest
-when you need a fixed version.
+editions are also built from source and smoke-tested on arm64 macOS before
+every release. `latest` follows the current stable release; use a numbered tag
+or digest when you need a fixed version.
 
 The demo runs without authentication and is exposed only on loopback. For a
 shared deployment, configure [authentication](docs/operations/authentication.md).

@@ -42,10 +42,12 @@ struct State {
     /// Whether there may be a reason to stop that nobody has looked for yet.
     look_now: AtomicBool,
     deadline: Mutex<Option<Instant>>,
-    cancelled: watch::Sender<bool>,
-    /// The same signal for a CGQL query that is computing, where the watch
-    /// channel cannot reach.
-    query_cancellation: Cancellation,
+    /// The one place that says whether the script has been cancelled, for the
+    /// script and for a CGQL query of it that is computing.
+    cancellation: Cancellation,
+    /// Wakes a call that waits for the store, to look there. It holds nothing
+    /// itself: a second flag could be seen before or after the first.
+    wake: watch::Sender<()>,
 }
 
 impl LuaExecutionControl {
@@ -62,8 +64,8 @@ impl LuaExecutionControl {
             in_store: AtomicBool::new(false),
             look_now: AtomicBool::new(false),
             deadline: Mutex::new(None),
-            cancelled: watch::channel(false).0,
-            query_cancellation: Cancellation::new(),
+            cancellation: Cancellation::new(),
+            wake: watch::channel(()).0,
         }))
     }
 
@@ -81,13 +83,13 @@ impl LuaExecutionControl {
 
     /// Signal a dropped/timed-out request to its worker and pending callbacks.
     pub fn cancel(&self) {
-        self.0.query_cancellation.cancel();
-        self.0.cancelled.send_replace(true);
+        self.0.cancellation.cancel();
+        self.0.wake.send_replace(());
         crate::watch::cancelled(self);
     }
 
     pub(crate) fn is_cancelled(&self) -> bool {
-        *self.0.cancelled.borrow()
+        self.0.cancellation.is_cancelled()
     }
 
     /// Whether both are the control of one engine.
@@ -113,7 +115,7 @@ impl LuaExecutionControl {
     /// Raised by [`Self::cancel`]; a running `graph.query()` reads it at its
     /// deadline checks.
     pub(crate) fn query_cancellation(&self) -> &Cancellation {
-        &self.0.query_cancellation
+        &self.0.cancellation
     }
 
     /// Whether a script of this engine has tried to write, also when the write
@@ -234,7 +236,7 @@ impl LuaExecutionControl {
     /// Whether one of the reasons to stop has been met. Unlike
     /// [`Self::check`] it looks for no new one, so it costs next to nothing.
     pub(crate) fn is_stopped(&self) -> bool {
-        self.0.stopped.load(Ordering::Relaxed) != 0 || self.0.query_cancellation.is_cancelled()
+        self.0.stopped.load(Ordering::Relaxed) != 0 || self.is_cancelled()
     }
 
     /// The script has run that many instructions more.
@@ -278,7 +280,7 @@ impl LuaExecutionControl {
     fn wait<F: Future>(&self, handle: &Handle, future: F) -> Result<F::Output, ScriptStop> {
         self.check()?;
         let _flag = Flag::raise(&self.0.in_store);
-        let mut cancelled = self.0.cancelled.subscribe();
+        let mut cancelled = self.0.wake.subscribe();
         let deadline = self.deadline();
         handle.block_on(async {
             let timeout = async {

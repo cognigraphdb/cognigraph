@@ -127,10 +127,14 @@ default; set it below the orchestrator's stop grace period). systemd
 answer for `COGNIGRAPH_REQUEST_TIMEOUT_SECS` is disconnected
 ([configuration](configuration.md)).
 Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
-Silicon: CI builds both editions on arm64 macOS and runs
+Silicon. CI builds and checks the Linux images; before every release both
+editions are built on arm64 macOS and pass
 `scripts/check-platform-smoke.ts` (`task platform-smoke`: startup, `/health/database`, an
-authenticated write, restart persistence and a CLI read), and the same
-script qualifies any developer machine.
+authenticated write, restart persistence and a CLI read). The same script
+qualifies any developer machine. On macOS it builds a copy of the working tree
+in the system's sandbox, without your home folder, Homebrew, installed
+applications or the network; `bun scripts/check-platform-smoke.ts --here` builds
+in place instead.
 
 ```ini
 [Unit]

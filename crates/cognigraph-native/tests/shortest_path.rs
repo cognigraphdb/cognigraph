@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use cognigraph_core::{CollectionType, GraphBackend, is_better_score};
+use cognigraph_core::{
+    CollectionType, GraphBackend, PathOrder, PathWorth, TraversalOpts, is_better_score,
+};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use cognigraph_query::{
     InMemoryDataset, QueryMode, parse_and_execute, parse_and_execute_backend_with_mode,
@@ -263,6 +265,90 @@ async fn the_path_is_the_one_that_other_queries_find() {
         longer > 20,
         "only {longer} best paths have more steps than the shortest"
     );
+}
+
+/// All paths of a list in the order they should come in. The list is that of a
+/// traversal, whose first path comes first among equal ones.
+fn in_order(paths: &[Value], prefer: &str) -> Vec<Value> {
+    let opts = json!({"edges": [], "target": {"vertex": "", "prefer": prefer}, "path_decay": 0.8});
+    let order = PathOrder::of(&serde_json::from_value::<TraversalOpts>(opts).unwrap());
+    let place = |path: &Value| {
+        let confidences = path["cs"].as_array().unwrap().iter();
+        let factors = confidences.map(|one| order.factor(one.as_f64().unwrap_or(1.0)));
+        let worth = factors.fold(PathWorth::START, PathWorth::then);
+        (worth, path["depth"].as_u64().unwrap() as usize)
+    };
+    let mut left: Vec<_> = paths.iter().map(|path| (place(path), path)).collect();
+    let mut sorted = Vec::new();
+    while !left.is_empty() {
+        let first = (1..left.len()).fold(0, |first, at| {
+            match order.compare(left[at].0, left[first].0).is_lt() {
+                true => at,
+                false => first,
+            }
+        });
+        sorted.push(left.remove(first).1.clone());
+    }
+    sorted
+}
+
+/// The best paths are the first ones of the ordered list of all paths, how
+/// ever many are asked for. By steps the very first is the one without a
+/// number.
+#[tokio::test]
+async fn the_best_paths_are_the_first_of_all_paths() {
+    let dir = TempDir::new();
+    let backends = backends(&dir);
+    let mut dice = Dice(0x0b57_ac1e);
+    let (mut several, mut fewer) = (0, 0);
+    for round in 0..150 {
+        let graph = Graph::random(&mut dice);
+        let memory = graph.dataset();
+        let stores = if round % 5 == 0 { &backends[..] } else { &[] };
+        for (_, backend) in stores {
+            graph.seed(backend).await;
+        }
+        let directions = ["OUTBOUND", "INBOUND", "ANY"];
+        let (first, second) = (dice.pick(&directions), dice.pick(&directions));
+        let (min, max) = (dice.roll(2), 1 + dice.roll(9));
+        for target in 0..=graph.vertices {
+            let vars = json!({"a": format!("n/k{}", dice.roll(graph.vertices)),
+                "b": format!("n/k{target}")});
+            let query = |ends: &str, options: &str, filter: &str| {
+                format!(
+                    "FOR v, e, p IN {min}..{max} {first} {ends} rel, {second} cites
+                     {options} {filter} RETURN {ROW}"
+                )
+            };
+            let in_memory = |query: &str| {
+                parse_and_execute(query, &memory, &binds(&vars))
+                    .unwrap_or_else(|error| panic!("{query}: {error}"))
+            };
+            let all = in_memory(&query("@a", "", "FILTER v._id == @b"));
+            for prefer in ["steps", "score"] {
+                let k = 1 + dice.roll(8);
+                let options = |k: usize| format!("OPTIONS {{ prefer: \"{prefer}\", k: {k} }}");
+                let mut wanted = in_order(&all, prefer);
+                if prefer == "steps" {
+                    let alone = in_memory(&query("@a TO @b", "", ""));
+                    wanted.retain(|path| !alone.contains(path));
+                    wanted.splice(0..0, alone);
+                }
+                fewer += usize::from(wanted.len() < k);
+                wanted.truncate(k);
+                several += usize::from(wanted.len() > 1);
+                let query = query("@a TO @b", &options(k), "");
+                let context = format!("round {round}: {query} {vars} over {:?}", graph.edges);
+                assert_eq!(in_memory(&query), wanted, "in memory, {context}");
+                for (mode, backend) in stores {
+                    let stored = rows(backend, &query, &vars).await.unwrap();
+                    assert_eq!(stored, wanted, "{mode}, {context}");
+                }
+            }
+        }
+    }
+    assert!(several > 300, "only {several} answers have several paths");
+    assert!(fewer > 300, "only {fewer} answers have all there are");
 }
 
 /// Two edges and three of the same score, which multiplied step by step differ

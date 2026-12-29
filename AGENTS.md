@@ -330,13 +330,14 @@ download.
    ```sh
    task ci       # UI, formatting, tooling tests, policy and record checks,
                  # advisories, dependencies, clippy and tests for both editions,
-                 # Helm rendering, Native qualification, client and browser suites
-                 # (a GitHub runner leaves the browser suites out)
+                 # Helm rendering, Native qualification, platform smoke, client and
+                 # browser suites (a GitHub runner leaves the smoke and the browser
+                 # suites out)
    task docker   # both images, their checks and the live Helm checks
    ```
 
    Smaller tasks (`task rust`, `task ui`, `task ui-browser`, `task native`,
-   `task helm`, `task client`, `task scripts`) run one part. For every outgoing
+   `task platform-smoke`, `task helm`, `task client`, `task scripts`) run one part. For every outgoing
    branch candidate run `task docker` (Community and Enterprise). Follow current workflow conditions and toolchain
    requirements if they change. Run the relevant UI gates and real-binary/browser
    regression checks for affected behavior. A failed or unavailable required check
@@ -346,7 +347,12 @@ download.
    The shared suite includes the console checks, unit tests and build on every
    run. The browser suites run in the push hook and in a local `task ci`, not on
    GitHub's runners, so a push from a checkout without the hook leaves the
-   console's behaviour untested: install the hook first.
+   console's behaviour untested: install the hook first. The same holds for the
+   platform smoke, the only check of both editions' server and CLI on Apple
+   Silicon: push from a Mac with it, or run `task platform-smoke` on one. On
+   macOS it builds in a clean room (`scripts/lib/clean-room.ts`), which hides
+   home folders, Homebrew, installed applications, files Git ignores and the
+   network. A build that fails only there needs something this machine has.
    `docs/private/operations/ui-testing.md` covers Bun/Chromium setup and
    the browser suite's disposable Community/Enterprise scope.
 4. Re-check incoming PRs and the target remote head immediately before pushing,

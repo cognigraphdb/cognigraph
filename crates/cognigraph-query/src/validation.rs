@@ -71,7 +71,7 @@ pub enum ValidationError {
     TraversalDepthTooLarge { depth: u32, max: u32 },
 
     #[error(
-        "unknown traversal option `{0}`; the options are `minConfidence`, `uniqueVertices` and, with `TO`, `prefer`"
+        "unknown traversal option `{0}`; the options are `minConfidence`, `uniqueVertices` and, with `TO`, `prefer` and `k`"
     )]
     UnknownTraversalOption(String),
 
@@ -86,7 +86,12 @@ pub enum ValidationError {
     PreferWithoutTarget,
 
     #[error(
-        "traversal option `uniqueVertices` does not go with `TO`: there is one path to the target"
+        "traversal option `k` needs a target: it says how many paths to it are returned. Write `TO target` after the start"
+    )]
+    PathsWithoutTarget,
+
+    #[error(
+        "traversal option `uniqueVertices` does not go with `TO`: `k` says how many paths to the target are returned"
     )]
     UniqueVerticesWithTarget,
 
@@ -511,7 +516,7 @@ fn validate_for_clause(
             edges,
             options: traversal_options,
         } => {
-            // A search for one path follows edges and not paths, so it may
+            // A search for the best paths follows edges and not paths, so it may
             // look further.
             let max = match ends.target {
                 Some(_) => cognigraph_core::MAX_SHORTEST_PATH_DEPTH,

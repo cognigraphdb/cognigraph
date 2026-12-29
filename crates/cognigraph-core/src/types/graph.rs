@@ -169,6 +169,9 @@ fn ways_to_shrink(opts: &TraversalOpts) -> String {
 /// What the caller can change so that fewer edges are followed.
 pub(super) fn ways_to_follow_less(opts: &TraversalOpts) -> Vec<&'static str> {
     let mut ways = Vec::new();
+    if opts.target.as_ref().is_some_and(|target| target.k > 1) {
+        ways.push("ask for fewer paths");
+    }
     if opts.max_depth > 1 {
         ways.push("lower the depth");
     }
@@ -263,9 +266,9 @@ pub struct TraversalOpts {
     #[serde(default)]
     pub unique_vertices: UniqueVertices,
 
-    /// With a target the traversal returns the shortest path to it, or
-    /// nothing when there is none within the depths. `unique_vertices` then
-    /// says nothing.
+    /// With a target the traversal returns the best paths to it, as many as
+    /// it asks for, or nothing when there is none within the depths.
+    /// `unique_vertices` then says nothing.
     #[serde(default)]
     pub target: Option<PathTarget>,
 }

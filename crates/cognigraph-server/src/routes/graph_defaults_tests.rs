@@ -25,6 +25,7 @@ async fn a_client_may_send_every_default() {
         json!({}),
         json!({"target_vertex": "v/n3"}),
         json!({"target_vertex": "v/n3", "prefer": "score"}),
+        json!({"target_vertex": "v/n3", "k": 3}),
     ] {
         let mut body = body.clone();
         body.extend(given.as_object().unwrap().clone());

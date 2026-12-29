@@ -44,8 +44,8 @@ fn source(plan: &LogicalPlan) -> Option<(usize, &str, &PlanSource)> {
 
 /// Whether the rows come from a list that changes with the documents of
 /// `collection`, such as the first free jobs: another row may take the place
-/// of one that does not belong to it any more. The shortest path to a target
-/// is a list of one. A scan and any other traversal have no such places: they
+/// of one that does not belong to it any more. The best paths to a target are
+/// such a list. A scan and any other traversal have no such places: they
 /// give every document there is.
 pub(super) fn is_list(plan: &LogicalPlan, collection: &str) -> bool {
     source(plan).is_some_and(|(at, _, source)| {

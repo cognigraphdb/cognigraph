@@ -4147,10 +4147,11 @@ paths:
                 min_confidence: { type: number, nullable: true, description: 'Edges below it are not followed' }
                 path_decay: { type: number, default: 0.8, description: 'The score of a path is multiplied by it once per step; between 0 and 1 if prefer is score' }
                 unique_vertices: { type: string, nullable: true, enum: [path, global, null], description: 'path, which is meant when it is absent, returns every path, global each vertex once, by the path with the fewest edges and, of those, the highest product of confidences. Not with a target_vertex' }
-                target_vertex: { type: string, nullable: true, description: 'Return only the shortest path from start_vertex to this vertex, or nothing if there is none' }
+                target_vertex: { type: string, nullable: true, description: 'Return only the shortest path from start_vertex to this vertex, or the best k, or nothing if there is none' }
                 prefer: { type: string, nullable: true, enum: [steps, score, null], description: 'Which path to target_vertex is the shortest: steps, which is meant when it is absent, for the fewest edges and, of those, the highest product of confidences; score for the highest score and, of equal ones, the fewest edges. Only with a target_vertex' }
+                k: { type: integer, nullable: true, minimum: 1, maximum: 100, description: 'How many paths to target_vertex to return, the best first in the order that prefer names; 1 when it is absent. No path repeats a vertex, and two paths differ by an edge at least. Only with a target_vertex' }
       responses:
-        '200': { description: 'Traversal paths (vertices, edges, depth, score); with a target_vertex one or none' }
+        '200': { description: 'Traversal paths (vertices, edges, depth, score); with a target_vertex at most k, the best first' }
         '400': { description: 'max_depth above 10, or above 100 with a target_vertex, options that do not go together, a search for a path to a target_vertex that has to look at more than 250,000 links, edge_collection together with edge_collections, an empty edge_collections or one that names a collection twice, more than 10,000 expanded paths, or more than 64 MiB of vertex and edge documents along the paths' }
         '404': { description: 'An edge collection does not exist' }
   /api/search/vector:

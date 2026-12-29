@@ -148,17 +148,14 @@ pub(super) fn edge_document(
     })
 }
 
-/// The paths a traversal returns: with a target the shortest one to it.
+/// The paths a traversal returns: with a target the best ones to it.
 pub(super) fn paths(
     source: &impl TraversalSource,
     start_vertex: &str,
     opts: &TraversalOpts,
 ) -> Result<Vec<TraversalPath>> {
     match &opts.target {
-        Some(target) => {
-            let path = super::shortest::path(source, start_vertex, target, opts)?;
-            Ok(path.into_iter().collect())
-        }
+        Some(target) => super::shortest::paths(source, start_vertex, target, opts),
         None => walk(source, start_vertex, opts),
     }
 }

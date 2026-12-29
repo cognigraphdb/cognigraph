@@ -1,8 +1,8 @@
 //! Edges and paths.
 
 use cognigraph_core::{
-    EdgeSource, MAX_SHORTEST_PATH_DEPTH, MAX_TRAVERSAL_DEPTH, NamedEdges, PreferredPath,
-    TraversalOpts, UniqueVertices, check_traversal_opts, default_traversal_depth,
+    EdgeSource, MAX_SHORTEST_PATH_DEPTH, MAX_SHORTEST_PATHS, MAX_TRAVERSAL_DEPTH, NamedEdges,
+    PreferredPath, TraversalOpts, UniqueVertices, check_traversal_opts, default_traversal_depth,
     named_edge_sources, path_target,
 };
 use mlua::prelude::*;
@@ -39,7 +39,7 @@ pub(super) fn neighbors(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaVa
 }
 
 /// `graph.traverse(vertex, options)`: the paths from a vertex, or with a
-/// `target_vertex` the shortest one to it.
+/// `target_vertex` the shortest one to it, or the best `k`.
 pub(super) fn traverse(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaValue, Failed> {
     let vertex = call.text("vertex")?;
     let mut options = call.options(&[
@@ -53,6 +53,7 @@ pub(super) fn traverse(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaVal
         "unique_vertices",
         "target_vertex",
         "prefer",
+        "k",
     ])?;
     let edges = edge_sources(&mut options)?;
     let unique = options.one_of(
@@ -69,7 +70,8 @@ pub(super) fn traverse(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaVal
             ("score", PreferredPath::Score),
         ],
     )?;
-    let target = path_target(options.text("target_vertex")?, prefer, unique)
+    let k = options.whole_within("k", 1..=MAX_SHORTEST_PATHS)?;
+    let target = path_target(options.text("target_vertex")?, prefer, k, unique)
         .map_err(|error| options.refused(error))?;
     let deepest = match target {
         Some(_) => MAX_SHORTEST_PATH_DEPTH,

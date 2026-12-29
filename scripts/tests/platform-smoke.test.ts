@@ -178,6 +178,8 @@ describe("run", () => {
       expect(report.platform).toBe("darwin/arm64");
       expect(report.check).toBe("platform-smoke");
       expect(report.toolchain).toBe("rustc synthetic");
+      // Only the caller that has opened a clean room may say so.
+      expect(report.clean_room).toBe(false);
       expect(report.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(report.editions.map((e: { edition: string }) => e.edition)).toEqual([
         "community",

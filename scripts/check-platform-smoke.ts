@@ -2,11 +2,16 @@
 //
 // Proves that each edition starts, reports `/health/database` readiness,
 // accepts an authenticated write, keeps it across a restart and answers the
-// CLI on the host's own platform (Apple Silicon macOS in CI, any developer
-// machine locally). No model provider, owned temporary stores, and existing
-// environment files are not loaded. The report lands under target/ci/platform/.
+// CLI on the host's own platform. `task ci` runs it on a developer's machine,
+// and with it the push hook: the one check of the command-line client built for
+// macOS. No model provider, owned temporary stores, and existing environment
+// files are not loaded. The report lands under target/ci/platform/.
 //
-// Usage: bun scripts/check-platform-smoke.ts [--output DIR]
+// On macOS all of it happens in a clean room (lib/clean-room.ts), from a copy of
+// the working tree: a build that needs something installed on this machine, a
+// file Git does not know or the network fails. `--here` leaves the room out.
+//
+// Usage: bun scripts/check-platform-smoke.ts [--output DIR] [--here]
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -14,11 +19,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inCleanRoom, prove, runIn } from "./lib/clean-room";
 import { cli, filteredEnv, http, login, withServer } from "./lib/probe";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -213,6 +220,7 @@ export async function run(
     platform: steps.host(),
     version: version(),
     toolchain: steps.toolchain(),
+    clean_room: false,
     editions: [] as Result[],
   };
   console.log(`Platform smoke on ${report.platform} with ${report.toolchain}`);
@@ -236,13 +244,50 @@ export async function run(
   return path;
 }
 
+/** The same script on a copy of the tree, inside the clean room. */
+async function runInRoom(output: string): Promise<string> {
+  // Only here is there a network; the room builds from what is downloaded.
+  const target = /^host: (.+)$/m.exec(
+    Bun.spawnSync(["rustc", "-vV"], { cwd: ROOT }).stdout.toString(),
+  )?.[1];
+  if (!target) throw new Error("rustc does not name its host");
+  cargo(["cargo", "fetch", "--locked", "--target", target]);
+  return inCleanRoom(ROOT, async (room) => {
+    prove(room);
+    console.log(`Clean room: hidden are ${room.hidden.join(", ")} and the network`);
+    const inside = join(room.directory, "report");
+    const script = join(room.source, "scripts/check-platform-smoke.ts");
+    await runIn(room, [realpathSync(process.execPath), script, "--here", "--output", inside]);
+    const name = `${host().replaceAll("/", "-")}.json`;
+    const report = { ...validateReport(join(inside, name)), clean_room: true };
+    mkdirSync(output, { recursive: true });
+    const path = join(output, name);
+    writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`);
+    console.log(`PASS platform smoke in a clean room; report ${path}`);
+    return path;
+  });
+}
+
+/** On macOS in a clean room, unless `--here` is given; elsewhere in place. */
+export function check(
+  output: string,
+  args: string[],
+  {
+    platform = process.platform as string,
+    here = (path: string) => run(path),
+    room = runInRoom,
+  } = {},
+): Promise<string> {
+  return platform === "darwin" && !args.includes("--here") ? room(output) : here(output);
+}
+
 if (import.meta.main) {
   const at = Bun.argv.indexOf("--output");
   const output = resolve(
     at > 0 && Bun.argv[at + 1] ? (Bun.argv[at + 1] as string) : join(ROOT, "target/ci/platform"),
   );
   try {
-    await run(output);
+    await check(output, Bun.argv.slice(2));
   } catch (error) {
     console.error(`FAIL: ${(error as Error).message}`);
     process.exit(1);

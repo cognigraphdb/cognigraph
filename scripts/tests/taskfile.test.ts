@@ -83,19 +83,39 @@ describe("ci", () => {
     }
   });
 
-  // The browser suites run in the push hook, on the machine that pushes. A
-  // GitHub runner would repeat them on the same commit, so it runs the rest.
+  // These run in the push hook, on the machine that pushes. A GitHub runner
+  // would repeat the browser suites on the same commit, and GitHub often has no
+  // Apple Silicon machine to give, so it runs the rest.
   const BROWSER = "bun scripts/ui_browser.ts";
-  test("a GitHub runner leaves the browser suite out and says so, whatever the event", () => {
+  const SMOKE = "bun scripts/check-platform-smoke.ts";
+  const NOTES: Record<string, RegExp> = {
+    [SMOKE]: /^echo .*[Pp]latform smoke not run .*push hook/,
+    [BROWSER]: /^echo .*[Bb]rowser suite not run .*push hook/,
+  };
+  test("a GitHub runner leaves the platform smoke and the browser suite out and says so, whatever the event", () => {
     for (const event of ["push", "pull_request", "workflow_dispatch", "schedule"]) {
       const runner = commands("ci", { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event });
       const local = commands("ci", { GITHUB_EVENT_NAME: event });
-      expect(runner, event).not.toContain(BROWSER);
-      expect(runner.at(-1), event).toMatch(/^echo .*[Bb]rowser suite not run/);
-      // Nothing else changes: the same commands, with the suite replaced by the note.
-      expect(runner.slice(0, -1), event).toEqual(local.slice(0, -1));
+      for (const suite of [SMOKE, BROWSER]) {
+        expect(
+          local.filter((command) => command === suite),
+          event,
+        ).toHaveLength(1);
+      }
+      // Nothing else changes: the same commands, with each suite replaced by its note.
+      expect(runner.length, event).toBe(local.length);
+      local.forEach((command, index) => {
+        const note = NOTES[command];
+        if (note) expect(runner[index], event).toMatch(note);
+        else expect(runner[index], event).toBe(command);
+      });
       expect(local.at(-1), event).toBe(BROWSER);
     }
+  });
+
+  test("a release tag is pushed with the platform smoke and the browser suite", () => {
+    const tag = commands("ci", { COGNIGRAPH_RELEASE_TAG: "1" });
+    for (const suite of [SMOKE, BROWSER]) expect(tag).toContain(suite);
   });
 
   test("a GitHub runner still checks, tests and builds the console", () => {
@@ -103,13 +123,14 @@ describe("ci", () => {
     expect(runner.slice(0, 4)).toEqual(commands("ui"));
   });
 
-  test("only GitHub's own value leaves the browser suite out", () => {
+  test("only GitHub's own value leaves them out", () => {
     for (const value of ["", "false", "1", "TRUE"]) {
-      expect(commands("ci", { GITHUB_ACTIONS: value }).at(-1), value).toBe(BROWSER);
+      expect(commands("ci", { GITHUB_ACTIONS: value }), value).toEqual(ci);
     }
   });
 
-  test("the browser task itself runs wherever it is called", () => {
+  test("the two tasks themselves run wherever they are called", () => {
+    expect(commands("platform-smoke", { GITHUB_ACTIONS: "true" })).toEqual([SMOKE]);
     expect(commands("ui-browser", { GITHUB_ACTIONS: "true" })).toEqual([BROWSER]);
   });
 
