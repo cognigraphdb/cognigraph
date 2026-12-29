@@ -27,6 +27,7 @@ fn to(vertex: &str, prefer: PreferredPath) -> TraversalOpts {
         target: Some(PathTarget {
             vertex: vertex.into(),
             prefer,
+            k: 1,
         }),
     }
 }
@@ -96,6 +97,23 @@ async fn a_path_over_a_system_vertex_is_refused() {
         let found = guarded.traverse("notes/a", &to("notes/b2", prefer)).await;
         assert_eq!(found.unwrap()[0].depth, 2);
     }
+}
+
+/// Every path is looked at, not only the first.
+#[tokio::test]
+async fn several_paths_with_one_over_a_system_vertex_are_refused() {
+    let guarded = over_a_system_vertex().await;
+    for prefer in [PreferredPath::Steps, PreferredPath::Score] {
+        let mut opts = to("notes/c", prefer);
+        let found = guarded.traverse("notes/b", &opts).await.unwrap();
+        assert_eq!(found[0].depth, 2);
+        opts.target.as_mut().unwrap().k = 2;
+        let error = guarded.traverse("notes/b", &opts).await.unwrap_err();
+        assert!(matches!(error, CogniGraphError::Forbidden(_)), "{error:?}");
+    }
+    let text = r#"FOR v, e, p IN 1..9 ANY "notes/b" TO "notes/c" rels OPTIONS { k: 2 } RETURN p"#;
+    let error = query(&guarded, text).await.unwrap_err();
+    assert!(matches!(error, ExecutionError::Forbidden(_)), "{error:?}");
 }
 
 #[tokio::test]

@@ -378,6 +378,17 @@ curl -X POST http://localhost:3000/api/graph/traverse \
     "target_vertex": "people/zoe",
     "edge_collections": ["knows", {"edge_collection": "works_at", "direction": "any"}]
   }'
+
+# The three best paths between them, by the confidence of their edges
+curl -X POST http://localhost:3000/api/graph/traverse \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "start_vertex": "people/ana",
+    "target_vertex": "people/zoe",
+    "edge_collection": "knows",
+    "prefer": "score",
+    "k": 3
+  }'
 ```
 
 ---

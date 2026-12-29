@@ -290,9 +290,10 @@ RETURN {
 
 `v` is the target, `e` the last edge and `p` the whole path. Directions,
 [several edge collections](#several-edge-collections) and `minConfidence` work as
-in any traversal. The search follows edges and not paths, stops at the target
-and reads only the documents of the path it returns, so it can look much further
-than a traversal without a target.
+in any traversal. The search follows edges and not paths, from both ends, and reads only the
+documents of the paths it returns, so it can look much further than a traversal
+without a target. For more than one path, see
+[several paths](#several-paths-between-two-documents).
 
 The range starts at `0` or `1` and ends at `100` at most. A path with more edges
 than its end is not found. When start and target are the same document, `0..n`
@@ -314,8 +315,8 @@ RETURN { hops: p.depth, score: p.score }
 With `"score"` a longer path wins when its edges are more certain. Two edges with
 a confidence of 0.9 score 0.518, one edge with 0.1 scores 0.08.
 
-- Where these rules leave more than one path, the first one found is returned.
-  The same data always gives the same path.
+- Where the rule for `"score"` leaves more than one path, the one that a traversal
+  lists first is returned. The same data always gives the same path.
 - `"score"` compares a confidence above 1 as 1 and one below 0 as 0, so a detour
   never raises a score. The `p.score` of the row is calculated from the values
   as they are stored.
@@ -340,16 +341,61 @@ RETURN { from: a._key, to: b._key, hops: p.depth }
 
 One search may look at 250,000 edges. Every vertex on the way counts as one edge
 more for each collection and direction, and an edge below the minimum confidence
-counts like any other. With `"score"` the path with the fewest edges is looked for
-first, and what that takes counts as well. A search that needs more stops with an
-error (HTTP 400) that names both ends, so it is never mistaken for "no path".
-Lower the end of the range, follow fewer collections or one direction, use
-`"steps"`, or set a minimum confidence: what lies behind the edges it leaves out is
-not looked at. The limit of 10,000
-paths does not apply to a search, the one of 64 MiB of documents along the path
-does. Each search counts as one document read toward the row budget, a path found
-for a row of an earlier `FOR` as one more, and the time budget is checked between
-searches.
+counts like any other. The search works from both ends, and an edge counts each
+time one of them reads it: twice at most, or four times with `ANY`. To follow an
+edge again that was read counts as a sixteenth of one. A search that needs more
+stops with an error (HTTP 400) that
+names both ends, so it is never mistaken for "no path". Ask for fewer paths, lower
+the end of the range, follow fewer collections or one direction, use `"steps"`, or
+set a minimum confidence: what lies behind the edges it leaves out is not looked
+at. The limit of 10,000 paths does not apply to a search, the one of 64 MiB of
+documents along the paths does. Each search counts as one document read toward the
+row budget and every path after the first as one more. With a start or target from
+the row of an earlier `FOR`, each path found for a row counts as one again. The time
+budget is checked between searches.
+
+#### Several paths between two documents
+
+`k` asks for more than the one shortest path: up to 100, the best first, each as a
+row of its own.
+
+```cgql
+FOR v, e, p IN 1..100 ANY @from TO @to relationships
+  OPTIONS { k: 3, prefer: "score" }
+RETURN {
+  score: p.score,
+  hops: p.depth,
+  via: (FOR x IN p.vertices RETURN x._id)
+}
+```
+
+- `k` is a whole number from 1 to 100, written out or as a bind variable, and 1
+  when it is left out. It needs a target.
+- No path passes a vertex twice. Two paths are different when they differ by one
+  edge, so they may share others, and two edges between the same documents make two
+  paths.
+- With `"steps"` the path with the fewest edges comes first and, of equally many, the
+  one with the highest product of confidences. With `"score"` the highest score comes
+  first and, of equal scores, the fewest edges. What is still equal comes in the
+  order in which a traversal lists it.
+- The first row is always the path that the same query returns without `k`. With
+  `"steps"` that is the one `uniqueVertices: "global"` keeps, also where a traversal
+  lists an equal one before it.
+- A confidence below 0 counts as 0 when paths are compared, except for that first path
+  with `"steps"`. Of paths with a score of 0 over equally many edges, the one with
+  fewer edges of confidence 0 comes first, then the one whose other edges are more
+  certain.
+- Fewer rows than `k` mean that there are no more paths within the range. A search that
+  reaches its limit stops with an error and returns no part of the list.
+- `FILTER` and `LIMIT` act on the rows that were found. A path they drop is not
+  replaced by the next one, so give the number of paths as `k` and not as `LIMIT`.
+
+With fewer than `k` paths between two documents, the search has to look at everything
+in reach of one of them to know that there are no more. In a large graph that can
+take it to its limit where one path is found at once: lower the end of the range, or
+ask for fewer paths.
+
+#### The word `TO`
 
 `TO` is not reserved. A collection or variable may be named `to`, and queries
 that use the name keep their meaning. Only a target variable named like a
@@ -2005,8 +2051,8 @@ returns a single row:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
 `traversal`, with its options as `min_confidence` and `unique_vertices` and
 its edge collections in `edges`, each as
-`{"collection": "cites", "direction": "INBOUND"}`, and with its `target` and
-`prefer` when it has a target;
+`{"collection": "cites", "direction": "INBOUND"}`, and with its `target`,
+`prefer` and `k` when it has a target;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
 A `collection_scan` that can be read for the values or the bounds of a

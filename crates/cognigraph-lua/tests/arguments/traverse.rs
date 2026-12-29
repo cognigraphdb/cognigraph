@@ -105,6 +105,10 @@ async fn a_traversal_gives_the_rows_of_the_same_query() {
                 "{ edge_collection = 'knows', target_vertex = 'people/a', prefer = 'steps', min_depth = 0 }",
                 "0..100 OUTBOUND 'people/a' TO 'people/a' knows OPTIONS { prefer: \"steps\" }",
             ),
+            (
+                "{ edge_collections = { 'knows', 'works_at' }, direction = 'any', target_vertex = 'people/d', k = 5 }",
+                "1..100 ANY 'people/a' TO 'people/d' knows, works_at OPTIONS { k: 5 }",
+            ),
         ] {
             let query = query.replace('\'', "\"");
             let script = format!(
@@ -188,7 +192,7 @@ async fn neighbors_are_read_page_by_page() {
 /// A line of twelve steps from `people/a`, and a shorter way to its third
 /// vertex that is worth less.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_target_gives_the_one_shortest_path() {
+async fn a_target_gives_the_best_paths_to_it() {
     let folder = Folder::new();
     for (mode, store) in stores(&folder) {
         let host = Host::on(store);
@@ -209,6 +213,8 @@ async fn a_target_gives_the_one_shortest_path() {
                 far = depths("line/12", {}),
                 near = depths("line/3", {}),
                 best = depths("line/3", { prefer = "score" }),
+                both = depths("line/3", { k = 5 }),
+                better = depths("line/3", { k = 2, prefer = "score" }),
                 short = depths("line/12", { max_depth = 9 }),
                 gone = depths("line/x", {}),
                 back = depths("line/12", { direction = "inbound" }),
@@ -219,6 +225,8 @@ async fn a_target_gives_the_one_shortest_path() {
             ("far", json!([10])),
             ("near", json!([1])),
             ("best", json!([3])),
+            ("both", json!([1, 3])),
+            ("better", json!([3, 1])),
             ("short", json!([])),
             ("gone", json!([])),
             ("back", json!([])),

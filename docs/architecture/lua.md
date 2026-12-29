@@ -113,7 +113,8 @@ its options, and a test keeps that list complete. The rules behind them:
   with more than 1,000 rather than cut the list; `after_key` continues after an
   edge.
 - `graph.traverse` expands at most 10,000 paths and 64 MiB of documents along
-  them. With a `target_vertex` its search looks at 250,000 edges at most.
+  them. With a `target_vertex` it returns up to 100 paths (`k`), and its search looks at
+  250,000 edges at most.
 - `graph.embed` uses the server's embedding provider and waits for it within
   the script's time budget.
 

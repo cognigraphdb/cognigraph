@@ -16,8 +16,8 @@ use cognigraph_query::{
 };
 use serde_json::{Value, json};
 
-/// The rows of `pairs`, and a path to every target in `n` but `n/far`. Records
-/// each search and the fields asked for.
+/// The rows of `pairs`, and three paths to every target in `n` but `n/far`.
+/// Records each search and the fields asked for.
 #[derive(Default)]
 struct Paths {
     pairs: Vec<Value>,
@@ -56,12 +56,16 @@ impl GraphBackend for Paths {
             std::thread::sleep(slow);
         }
         let end = target.unwrap_or_else(|| "n/next".into());
-        if end == "n/far" {
-            return Ok(Vec::new());
-        }
-        let path = json!({"vertices": [{"_id": start}, {"_id": end}],
-            "edges": [{"_id": "rel/1"}], "depth": 1, "score": 0.8});
-        Ok(vec![serde_json::from_value(path).unwrap()])
+        let paths = match end.as_str() {
+            "n/far" => 0,
+            _ => opts.target.as_ref().map_or(1, |target| target.k.min(3)),
+        };
+        let path = |n: usize| {
+            let path = json!({"vertices": [{"_id": start}, {"_id": end}],
+                "edges": [{"_id": format!("rel/{n}")}], "depth": 1, "score": 0.8});
+            serde_json::from_value(path).unwrap()
+        };
+        Ok((1..=paths).map(path).collect())
     }
     async fn list_documents(
         &self,
@@ -325,6 +329,34 @@ async fn a_search_without_a_path_is_charged() {
         "{refused:?}, after {sent}"
     );
     assert_eq!(backend.searches(), []);
+}
+
+/// The first path is paid for with the search, each one after it by itself.
+#[tokio::test]
+async fn every_path_after_the_first_is_charged() {
+    let rows = |max: u64| ExecutionBudget {
+        max_source_rows: Some(max),
+        ..ExecutionBudget::unlimited()
+    };
+    let backend = Paths::over(json!([{"a": "n/1", "b": "n/2"}, {"a": "n/1", "b": "n/far"}]));
+    let several = |ends: &str| PAIRS.replace("d.a TO d.b rel", ends);
+    for (query, needed, found) in [
+        // Two rows, two searches and two paths more, and as in any traversal
+        // from a row one for each path that the row gets.
+        (several("d.a TO d.b rel OPTIONS { k: 9 }"), 9, 3),
+        (several("d.a TO d.b rel OPTIONS { k: 2 }"), 7, 2),
+        (several("d.a TO d.b rel"), 5, 1),
+        // One search for all rows.
+        (several("\"n/1\" TO \"n/2\" rel OPTIONS { k: 9 }"), 5, 6),
+    ] {
+        let enough = run(&backend, &query, json!({}), rows(needed)).await;
+        assert_eq!(enough.map(|rows| rows.len()), Ok(found), "{query}");
+        let refused = run(&backend, &query, json!({}), rows(needed - 1)).await;
+        assert!(
+            matches!(refused, Err(ExecutionError::RowBudgetExceeded(_))),
+            "{query}: {refused:?}"
+        );
+    }
 }
 
 #[tokio::test]

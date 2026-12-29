@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::{CogniGraphError, CollectionType, GraphBackend, TraversalOpts};
 
-/// With a target a traversal returns the shortest path to it or nothing: the
-/// one with the fewest edges, or the one with the best score. It is chosen
+/// With a target a traversal returns the best paths to it or nothing: those
+/// with the fewest edges, or those with the best scores. They are chosen
 /// among the paths within the depths whose edges all pass `min_confidence`.
 pub async fn traversal_target_contract(backend: &dyn GraphBackend, prefix: &str) {
     let docs = format!("{prefix}_target_docs");
@@ -240,11 +240,81 @@ pub async fn traversal_target_contract(backend: &dyn GraphBackend, prefix: &str)
         }
     }
 
+    // Several, best first. Each differs from the others by an edge, none visits
+    // a vertex twice, and there may be fewer than asked for.
+    for (edges, from, to, prefer, k, more, expected) in [
+        (OUT, "s", "t", "steps", 3, json!({}), "l1, l2 l4, l2 l3"),
+        (OUT, "s", "t", "score", 3, json!({}), "l2 l4, l2 l3, l1"),
+        (OUT, "s", "t", "score", 2, json!({}), "l2 l4, l2 l3"),
+        (OUT, "s", "t", "steps", 100, json!({}), "l1, l2 l4, l2 l3"),
+        (OUT, "s", "t", "steps", 3, json!({"max_depth": 1}), "l1"),
+        (
+            OUT,
+            "s",
+            "t",
+            "score",
+            3,
+            json!({"min_confidence": 0.5}),
+            "l2 l4, l2 l3",
+        ),
+        // Edges of two collections, both ways.
+        (ANY, "s", "t", "steps", 9, json!({}), "l5, l1, l2 l4, l2 l3"),
+        (LINKS_FIRST, "s", "t", "steps", 2, json!({}), "l1, c2"),
+        (CITES_FIRST, "s", "t", "steps", 2, json!({}), "c2, l1"),
+        // The same score over two edges and over three.
+        (OUT, "f", "i", "score", 9, json!({}), "l92 l93, l92 l94 l95"),
+        // Nothing left of a score after a step: fewer edges first.
+        (
+            OUT,
+            "s",
+            "t",
+            "score",
+            9,
+            json!({"path_decay": 0.0}),
+            "l1, l2 l3, l2 l4",
+        ),
+        (
+            OUT,
+            "s",
+            "t",
+            "score",
+            9,
+            json!({"path_decay": 1.0}),
+            "l2 l4, l2 l3, l1",
+        ),
+        (OUT, "s", "alone", "score", 9, json!({}), ""),
+        // To itself there is one path, the one without an edge.
+        (OUT, "s", "s", "steps", 9, json!({"min_depth": 0}), "."),
+        (OUT, "s", "s", "score", 9, json!({}), ""),
+    ] {
+        let label = format!("{k} paths, {edges:?} from {from} to {to} by {prefer}, {more}");
+        let mut opts = opts(edges, to, prefer, more);
+        opts.target.as_mut().unwrap().k = k;
+        let start = format!("{docs}/{from}");
+        let paths = backend.traverse(&start, &opts).await.unwrap();
+        let found = paths.iter().map(|path| {
+            assert_eq!(path.depth, path.edges.len(), "{label}");
+            assert_eq!(path.vertices[0]["_key"], from, "{label}");
+            assert_eq!(path.vertices[path.depth]["_key"], to, "{label}");
+            let edges = path.edges.iter().map(|edge| {
+                let links = edge["in"] == json!(links);
+                let key = edge["_key"].as_str().unwrap();
+                format!("{}{key}", if links { "l" } else { "c" })
+            });
+            let edges = edges.collect::<Vec<_>>().join(" ");
+            if edges.is_empty() { ".".into() } else { edges }
+        });
+        let found: Vec<String> = found.collect();
+        assert_eq!(found.join(", "), expected, "{label}");
+    }
+
     let start = format!("{docs}/s");
     for refused in [
         json!({"max_depth": 101}),
         json!({"min_depth": 2}),
         json!({"path_decay": 1.5}),
+        json!({"target": {"vertex": format!("{docs}/t"), "k": 0}}),
+        json!({"target": {"vertex": format!("{docs}/t"), "k": 101}}),
     ] {
         let label = refused.to_string();
         let refused = opts(OUT, "t", "score", refused);

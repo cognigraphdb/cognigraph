@@ -49,6 +49,13 @@ pub(super) async fn post(state: &AppState, body: &Value) -> (StatusCode, String)
 
 /// The keys along each path, sorted.
 async fn paths(state: &AppState, options: Value) -> Vec<String> {
+    let mut paths = paths_in_order(state, options).await;
+    paths.sort();
+    paths
+}
+
+/// The keys along each path, in the order of the answer.
+async fn paths_in_order(state: &AppState, options: Value) -> Vec<String> {
     let mut body = json!({ "start_vertex": "v/a" });
     body.as_object_mut()
         .unwrap()
@@ -58,7 +65,7 @@ async fn paths(state: &AppState, options: Value) -> Vec<String> {
     let answer: Value = serde_json::from_str(&text).unwrap();
     let results = answer["results"].as_array().unwrap();
     assert_eq!(answer["count"], json!(results.len()));
-    let mut paths: Vec<String> = results
+    results
         .iter()
         .map(|path| {
             let vertices = path["vertices"].as_array().unwrap();
@@ -67,9 +74,7 @@ async fn paths(state: &AppState, options: Value) -> Vec<String> {
                 .map(|v| v["_key"].as_str().unwrap())
                 .collect()
         })
-        .collect();
-    paths.sort();
-    paths
+        .collect()
 }
 
 #[tokio::test]
@@ -229,7 +234,7 @@ pub(super) async fn line() -> AppState {
 }
 
 #[tokio::test]
-async fn a_target_gives_the_one_shortest_path() {
+async fn a_target_gives_the_best_paths_to_it() {
     let state = line().await;
     for (options, expected) in [
         // Further than a traversal without a target may look, without asking.
@@ -279,9 +284,23 @@ async fn a_target_gives_the_one_shortest_path() {
             vec!["n0"],
         ),
         (json!({ "target_vertex": "v/none" }), vec![]),
+        // Several of them, the best first, and no more than there are.
+        (json!({ "target_vertex": "v/n3", "k": 1 }), vec!["n0n3"]),
+        (
+            json!({ "target_vertex": "v/n3", "k": 100 }),
+            vec!["n0n3", "n0n1n2n3"],
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "k": 2, "prefer": "score" }),
+            vec!["n0n1n2n3", "n0n3"],
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "k": 2, "max_depth": 2 }),
+            vec!["n0n3"],
+        ),
         // Null is the same as leaving it out.
         (
-            json!({ "target_vertex": "v/n3", "prefer": null, "unique_vertices": null, "max_depth": null }),
+            json!({ "target_vertex": "v/n3", "prefer": null, "k": null, "unique_vertices": null, "max_depth": null }),
             vec!["n0n3"],
         ),
         // Without a target the depth is 3 as before.
@@ -295,7 +314,7 @@ async fn a_target_gives_the_one_shortest_path() {
             .as_object_mut()
             .unwrap()
             .extend(options.as_object().unwrap().clone());
-        assert_eq!(paths(&state, asked).await, expected, "{options}");
+        assert_eq!(paths_in_order(&state, asked).await, expected, "{options}");
     }
 }
 
@@ -307,6 +326,26 @@ async fn a_target_that_does_not_fit_the_other_options_is_refused() {
             json!({ "prefer": "score" }),
             StatusCode::BAD_REQUEST,
             "`prefer` needs a `target_vertex`",
+        ),
+        (
+            json!({ "k": 2 }),
+            StatusCode::BAD_REQUEST,
+            "`k` needs a `target_vertex`",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "k": 0 }),
+            StatusCode::BAD_REQUEST,
+            "`k` is 0; from 1 to 100 paths can be asked for",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "k": 101 }),
+            StatusCode::BAD_REQUEST,
+            "`k` is 101; from 1 to 100 paths can be asked for",
+        ),
+        (
+            json!({ "target_vertex": "v/n3", "k": 1.5 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "k",
         ),
         (
             json!({ "target_vertex": "v/n3", "unique_vertices": "global" }),

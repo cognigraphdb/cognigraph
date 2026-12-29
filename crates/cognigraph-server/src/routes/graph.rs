@@ -168,13 +168,16 @@ struct TraverseRequest {
     /// `path` (the default) returns every path, `global` each vertex once.
     #[serde(default)]
     unique_vertices: Option<UniqueVertices>,
-    /// Return the one shortest path to this vertex.
+    /// Return the shortest path to this vertex, or the best `k`.
     #[serde(default)]
     target_vertex: Option<String>,
     /// Which path to the target is the shortest: the one with the fewest
     /// `steps` (the default) or the one with the best `score`.
     #[serde(default)]
     prefer: Option<PreferredPath>,
+    /// How many paths to the target to return, the best first: 1 when absent.
+    #[serde(default)]
+    k: Option<usize>,
 }
 
 fn default_min_depth() -> u32 {
@@ -188,7 +191,8 @@ async fn traverse(
     State(state): State<AppState>,
     Json(req): Json<TraverseRequest>,
 ) -> Result<Answer, AppError> {
-    let target = cognigraph_core::path_target(req.target_vertex, req.prefer, req.unique_vertices)?;
+    let target =
+        cognigraph_core::path_target(req.target_vertex, req.prefer, req.k, req.unique_vertices)?;
     let default_depth = cognigraph_core::default_traversal_depth(target.as_ref());
     let opts = TraversalOpts {
         max_depth: req.max_depth.unwrap_or(default_depth),
@@ -257,6 +261,7 @@ mod tests {
             unique_vertices: None,
             target_vertex: None,
             prefer: None,
+            k: None,
         }
     }
 

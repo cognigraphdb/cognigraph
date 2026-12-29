@@ -190,6 +190,15 @@ FOR v, e, p IN 1..100 ANY @start TO @end document_relations
   }
 ```
 
+One path may rest on a single weak link. `k` asks for the best few, here by the
+confidence of their edges, to see what else speaks for the connection:
+
+```cgql
+FOR v, e, p IN 1..100 ANY @start TO @end document_relations
+  OPTIONS { k: 3, prefer: "score" }
+  RETURN { score: p.score, hops: p.depth, by: (FOR x IN p.edges RETURN x._id) }
+```
+
 Vector search as a source:
 
 ```cgql

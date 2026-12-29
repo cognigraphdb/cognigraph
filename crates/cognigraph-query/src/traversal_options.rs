@@ -1,10 +1,10 @@
 //! The `OPTIONS { … }` of a traversal: what it may hold, and its values. With
-//! a target there is one path, so other options go with it.
+//! a target the best paths to it are returned, so other options go with it.
 //!
 //! An option is a constant, so it is known before any row is: a literal, or a
 //! bind variable that is checked when its value is there.
 
-use cognigraph_core::{PreferredPath, UniqueVertices};
+use cognigraph_core::{MAX_SHORTEST_PATHS, PreferredPath, UniqueVertices};
 use serde_json::Value;
 
 use crate::ast::{Expr, ObjectField, UnaryOp};
@@ -13,13 +13,27 @@ use crate::validation::ValidationError;
 const MIN_CONFIDENCE: &str = "minConfidence";
 const UNIQUE_VERTICES: &str = "uniqueVertices";
 const PREFER: &str = "prefer";
+const K: &str = "k";
 
 /// The options of one traversal, the defaults for those it does not give.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TraversalOptions {
     pub min_confidence: Option<f64>,
     pub unique_vertices: UniqueVertices,
     pub prefer: PreferredPath,
+    /// How many paths to the target.
+    pub k: usize,
+}
+
+impl Default for TraversalOptions {
+    fn default() -> Self {
+        Self {
+            min_confidence: None,
+            unique_vertices: UniqueVertices::default(),
+            prefer: PreferredPath::default(),
+            k: 1,
+        }
+    }
 }
 
 /// Check the names and the literals; a bind variable has no value yet.
@@ -73,6 +87,14 @@ pub(crate) fn resolve<'a>(
                     };
                 }
             }
+            K if !has_target => return Err(ValidationError::PathsWithoutTarget),
+            K => {
+                if let Some(value) = value {
+                    let k = value.as_u64().and_then(|k| usize::try_from(k).ok());
+                    let k = k.filter(|k| (1..=MAX_SHORTEST_PATHS).contains(k));
+                    resolved.k = k.ok_or_else(|| wrong(name))?;
+                }
+            }
             _ => return Err(ValidationError::UnknownTraversalOption(name.clone())),
         }
     }
@@ -85,6 +107,7 @@ pub(crate) struct Described {
     pub min_confidence: Value,
     pub unique_vertices: Value,
     pub prefer: Value,
+    pub k: Value,
 }
 
 pub(crate) fn describe(options: &[ObjectField], has_target: bool) -> Described {
@@ -102,10 +125,18 @@ pub(crate) fn describe(options: &[ObjectField], has_target: bool) -> Described {
         true => shown(wanted).unwrap_or_else(|| default.into()),
         false => Value::Null,
     };
+    let k = options.iter().find(|option| option.name == K);
     Described {
         min_confidence: shown(MIN_CONFIDENCE).unwrap_or(Value::Null),
         unique_vertices: or_default(UNIQUE_VERTICES, !has_target, "path"),
         prefer: or_default(PREFER, has_target, "steps"),
+        // A number, as it is given.
+        k: match k.map(|option| &option.value) {
+            Some(Expr::BindVar(bind)) => Value::String(format!("@{bind}")),
+            Some(other) => literal(other),
+            None if has_target => 1.into(),
+            None => Value::Null,
+        },
     }
 }
 
@@ -126,12 +157,16 @@ fn literal(expr: &Expr) -> Value {
     }
 }
 
+/// Holds [`MAX_SHORTEST_PATHS`].
+const HOW_MANY: &str = "a whole number from 1 to 100";
+
 fn wrong(name: &str) -> ValidationError {
     ValidationError::InvalidTraversalOption {
         name: name.to_string(),
         takes: match name {
             MIN_CONFIDENCE => "a number",
             PREFER => "\"steps\", \"score\"",
+            K => HOW_MANY,
             _ => "\"path\", \"global\"",
         },
     }

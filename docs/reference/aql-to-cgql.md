@@ -38,7 +38,7 @@ directory into a new Native store.
    server-side row/time budgets.
 9. **No named graphs and no `PRUNE`.** Traversals name their edge collections and
    a depth range, and take `uniqueVertices` and `minConfidence` as `OPTIONS`; with a
-   target `prefer` takes the place of `uniqueVertices`.
+   target `prefer` and `k` take the place of `uniqueVertices`.
 10. **Mutations are gated.** `POST /api/query` must have
     `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the
     `documents:write` scope. Read-only `POST /api/search/query` never mutates.
@@ -155,7 +155,8 @@ directory into a new Native store.
 | Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
 | `FOR v, e IN OUTBOUND SHORTEST_PATH @a TO @b edges` | `FOR v, e, p IN 0..100 OUTBOUND @a TO @b edges` | Rewrite: AQL gives a row for each vertex, CGQL [one row with the whole path](cgql.md#shortest-path-between-two-documents) in `p.vertices` and `p.edges`. A path of more than 100 edges is not found |
 | `SHORTEST_PATH … OPTIONS { weightAttribute: "w" }` | `OPTIONS { prefer: "score" }` | Differs: AQL adds up a weight, CGQL multiplies the `confidence` of the edges. No other field can be the weight |
-| `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | One path for each pair. A bounded traversal with `FILTER v._id == @b` lists every path to it |
+| `FOR p IN OUTBOUND K_SHORTEST_PATHS @a TO @b edges LIMIT 3` | `FOR v, e, p IN 0..100 OUTBOUND @a TO @b edges OPTIONS { k: 3 }` | Rewrite: [`k`](cgql.md#several-paths-between-two-documents) says how many, 100 at most; `LIMIT` alone leaves one path. With `prefer: "score"` the best `p.score` comes first, in place of a weight |
+| `K_PATHS`, `ALL_SHORTEST_PATHS` | none | A bounded traversal with `FILTER v._id == @b` lists every path. For all shortest ones, ask for `k` paths and keep those with the `p.depth` of the first |
 | `p.vertices`, `p.edges` | path object with vertices and edges | Supported |
 | Edge attributes `e.confidence` | same; Native traversals also carry a path score | Supported |
 

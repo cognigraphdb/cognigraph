@@ -277,8 +277,8 @@ repeats its prefix, so large vertices, such as ones with embeddings, reach that
 limit with far fewer paths. Both budgets also apply to traversals in CGQL and to
 Lua `graph.traverse`.
 
-With a `target_vertex` the traversal looks for one path. `max_depth` may then be
-100, and in place of the 10,000 paths the search may look at 250,000 edges, and
+With a `target_vertex` the traversal looks for the best path to it, or the best `k`.
+`max_depth` may then be 100, and in place of the 10,000 paths the search may look at 250,000 edges, and
 [what counts toward them](cgql.md#shortest-path-between-two-documents) is the same as in
 CGQL. One that needs more stops with HTTP 400; an empty `results` means that there is no
 path within `max_depth`.
@@ -322,14 +322,15 @@ appears; no other edge repeats or is skipped.
 | `min_confidence` | Edges below it are not followed | every edge is |
 | `path_decay` | Factor on the score of a path for each step | 0.8 |
 | `unique_vertices` | `path` for every path, `global` for each vertex once, by [its best path](cgql.md#traversal-options) | `path` |
-| `target_vertex` | `_id` of a vertex: only the [shortest path](cgql.md#shortest-path-between-two-documents) to it is returned | every path is |
+| `target_vertex` | `_id` of a vertex: only the [shortest path](cgql.md#shortest-path-between-two-documents) to it is returned, or the best `k` | every path is |
 | `prefer` | Which path to `target_vertex` is the shortest: `steps` for the fewest edges, `score` for the highest score | `steps` |
+| `k` | How many paths to `target_vertex` to return, from 1 to 100, [the best first](cgql.md#several-paths-between-two-documents) | 1 |
 
 The limits hold for the traversal as a whole, not for each collection. Both
 `edge_collection` and `edge_collections`, an empty list, or a collection named
 twice, or a `min_depth` above `max_depth` is refused with 400, and a collection that does not exist with 404.
 With a `target_vertex`, `min_depth` is 0 or 1, `unique_vertices` is refused, and
-`prefer: "score"` needs a `path_decay` between 0 and 1. `prefer` without a
+`prefer: "score"` needs a `path_decay` between 0 and 1. `prefer` or `k` without a
 `target_vertex` is refused too.
 `global` is also the way out when a dense graph has too many paths.
 

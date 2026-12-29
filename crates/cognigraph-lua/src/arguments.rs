@@ -283,6 +283,22 @@ impl Options<'_> {
         }
     }
 
+    pub(crate) fn whole_within(
+        &mut self,
+        name: &str,
+        range: RangeInclusive<usize>,
+    ) -> Result<Option<usize>, Failed> {
+        let number = self.take(name);
+        let count = limits::whole_number(name, number).map_err(|error| self.refused(error))?;
+        let (least, most) = (*range.start() as f64, *range.end() as f64);
+        match count {
+            Some(count) if !(least..=most).contains(&count) => Err(self.wrong(format!(
+                "`{name}` is {count}; it must be between {least} and {most}"
+            ))),
+            count => Ok(count.map(|count| count as usize)),
+        }
+    }
+
     pub(crate) fn direction(&mut self, name: &str) -> Result<Option<Direction>, Failed> {
         self.one_of(
             name,

@@ -20,6 +20,7 @@ fn request(max_depth: u32) -> TraverseRequest {
         unique_vertices: None,
         target_vertex: None,
         prefer: None,
+        k: None,
     }
 }
 

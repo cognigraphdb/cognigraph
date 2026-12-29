@@ -58,10 +58,18 @@ mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
 #[cfg(test)]
+mod several_paths_order_tests;
+#[cfg(test)]
+mod several_paths_tests;
+#[cfg(test)]
 mod shape_tests;
 mod shared_holders;
 mod shortest;
-mod shortest_sides;
+mod shortest_choose;
+mod shortest_ends;
+mod shortest_gather;
+mod shortest_left;
+mod shortest_links;
 #[cfg(test)]
 mod shortest_tests;
 #[cfg(test)]
