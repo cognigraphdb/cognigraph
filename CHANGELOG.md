@@ -3,6 +3,32 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.19.0 - 2026-12-30
+
+Vectors are stored apart from their documents. **The first start rewrites an existing store:
+make a backup before you upgrade.** Queries, routes and snapshots answer as before.
+
+- **Store format 4.** Earlier versions refuse a store of this version, and the old file is not
+  kept, so the way back is the backup. The first start needs free space for a second copy.
+  Until it is done, `/health` answers with the status `upgrading` and everything else with
+  503. A start that is stopped or fails on the way leaves the old store as it was. The
+  [upgrade guide](docs/operations/recovery.md#upgrading-to-2190-the-store-is-rewritten) has
+  the steps.
+- New: `cognigraph store upgrade STORE` rewrites a store while the server is stopped.
+- Reads that need no vector no longer take it off the disk, and neither do writes that leave it
+  alone. With documents larger than memory this makes listings, filters and the first search
+  with a new filter several times faster. Writing a vector takes a little longer, and so can the
+  start of a store larger than memory.
+- A store with vectors as embedding models give them takes about half the space. One whose
+  vectors have whole numbers or few digits grows, and can take several times the space.
+- Paged storage: searches with a filter that no index answers are slower at first, until the
+  database knows which documents pass. That now takes fewer searches, above all for filters
+  that many documents pass.
+- A document whose vector is damaged can still be read without it. Reads that need the vector
+  fail and name the document, and `cognigraph store check` lists it.
+- Enterprise: a tenant store of an earlier version that is put back while the server runs is
+  refused with 503 until the next start or `cognigraph store upgrade`.
+
 ## v2.18.0 - 2026-12-29
 
 Several paths between two documents, and paths by score in large graphs. Nothing is breaking
