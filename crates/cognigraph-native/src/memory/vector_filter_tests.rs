@@ -144,11 +144,12 @@ async fn a_filter_that_many_pass_reads_only_the_nearest() {
     assert_eq!(found, ["v035", "v036", "v037"]);
     assert_eq!((reads, vectors, walks), (277 + 3, 32, 0));
 
-    // None of the 300 nearest passes, so one walk finds the ten that do.
+    // None of the 128 nearest passes, so 32 are not to be expected among 300,
+    // and one walk finds the ten that do.
     let late = field("n", PredicateOp::Ge, json!(3 * DOCS - 10));
     let (found, reads, vectors, walks) = search(opts(3, vec![late])).await;
     assert_eq!((found.len(), vectors, walks), (3, 10, 1));
-    assert!(reads <= 3 * DOCS as u64 / 4 + 3, "{reads} rows read");
+    assert_eq!(reads, 128 + 3);
 
     // With a model, its own vectors are all there is to judge.
     let few = VectorSearchOpts {

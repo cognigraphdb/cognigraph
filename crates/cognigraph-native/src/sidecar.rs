@@ -29,7 +29,7 @@ mod scan;
 
 use filter_sets::FilterSets;
 
-pub(crate) use filter_sets::{FilterSet, set_name};
+pub(crate) use filter_sets::{FilterSet, Nearest, set_name};
 
 const MAGIC: &[u8; 8] = b"CGVEC3\0\0";
 const HEADER_LEN: usize = 8 + 4 + 4 + 16;

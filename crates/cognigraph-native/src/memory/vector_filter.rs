@@ -14,7 +14,7 @@ use super::helpers::cosine_in_range;
 use super::paged_read::PagedRead;
 use crate::metrics::FILTER_WALKS;
 use crate::row_form::Form;
-use crate::sidecar::{FilterSet, SidecarView, set_name};
+use crate::sidecar::{FilterSet, Nearest, SidecarView, set_name};
 
 /// How many candidates a search ranks exactly.
 fn take(opts: &VectorSearchOpts) -> usize {
@@ -47,20 +47,28 @@ pub(super) fn among(
     })
 }
 
-/// The same if judging the nearest `most` finds enough, and how many were
-/// judged.
+/// The same if judging the nearest `most` finds enough, and what that took.
+/// Each scan looks at all vectors, however few of them it is to find, so it is
+/// to find twice as many as are expected to do: `expected` at first, and then
+/// what those judged so far let expect. The rest is not tried when `most` would
+/// not do even if two more of those had passed: when few did, that is chance.
 fn among_nearest(
     view: &SidecarView,
     query_vector: &[f64],
     opts: &VectorSearchOpts,
+    expected: Option<usize>,
     most: usize,
     passes: impl Fn(&str) -> Result<bool>,
-) -> Result<(Option<Vec<String>>, usize)> {
+) -> Result<(Option<Vec<String>>, Nearest)> {
     let take = take(opts);
+    let mut work = Nearest::default();
     let mut judged: HashMap<String, bool> = HashMap::new();
-    let mut reach = take.saturating_mul(4).min(most);
+    let least = take.saturating_mul(4);
+    let twice = |expected: usize| expected.saturating_mul(2).max(least).min(most);
+    let mut reach = twice(expected.unwrap_or(0));
     while reach >= take {
         let nearest = view.scan_top(query_vector, reach, opts.model_name.as_deref(), |_| true);
+        work.scans += 1;
         let every = nearest.len() < reach;
         let mut passing = Vec::new();
         for (_, key) in nearest {
@@ -76,18 +84,23 @@ fn among_nearest(
                 passing.push(key);
             }
             if passing.len() == take {
-                return Ok((Some(passing), judged.len()));
+                break;
             }
         }
-        if every {
-            return Ok((Some(passing), judged.len()));
+        (work.judged, work.passed) = (judged.len(), passing.len());
+        if passing.len() == take || every {
+            return Ok((Some(passing), work));
         }
-        if reach == most {
+        let at_best = Nearest {
+            passed: work.passed + 2,
+            ..work
+        };
+        if reach == most || at_best.reach(take) > most {
             break;
         }
-        reach = reach.saturating_mul(4).min(most);
+        reach = twice(work.reach(take));
     }
-    Ok((None, judged.len()))
+    Ok((None, work))
 }
 
 /// The documents that can pass a filter.
@@ -104,9 +117,9 @@ impl NativeBackend {
     /// when many documents pass. When few do, all that can pass are judged:
     /// the documents an index names, or else the whole collection in one
     /// walk. What a walk finds is kept for the next search with the filter;
-    /// an index finds it again as fast. A walk is also made once the nearest
-    /// have been judged so often that it would have cost less. The answer is
-    /// the same every way.
+    /// an index finds it again as fast. A walk is also made once the scans for
+    /// the nearest and the judging of them have cost as much. The answer is the
+    /// same every way.
     pub(super) fn paged_candidates(
         &self,
         collection_name: &str,
@@ -170,10 +183,14 @@ impl NativeBackend {
             }
         }
         // At most a quarter of the work that judging all of them is.
-        let (found, judged) = among_nearest(view, query_vector, opts, judge / 4, passes)?;
+        let expected = name.as_ref().and_then(|name| view.last_reach(name, take));
+        let (found, work) = among_nearest(view, query_vector, opts, expected, judge / 4, passes)?;
+        #[cfg(test)]
+        self.nearest_scans
+            .fetch_add(work.scans as u64, std::sync::atomic::Ordering::SeqCst);
         if let Some(found) = found {
             if let Some(name) = &name {
-                view.judged(name, judged);
+                view.found_near(name, work);
             }
             return Ok(found);
         }

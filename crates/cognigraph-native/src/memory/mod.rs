@@ -195,6 +195,9 @@ pub struct NativeBackend {
     /// Tests: filtered listings answered by scanning the collection.
     #[cfg(test)]
     filtered_scans: AtomicU64,
+    /// Scans of all vectors for the nearest rows, some of which pass a filter.
+    #[cfg(test)]
+    nearest_scans: AtomicU64,
 }
 
 /// (from, to, relation_type) → edge key for one edge collection.
@@ -441,6 +444,8 @@ impl NativeBackend {
             last_commit_wrote_catalog: Default::default(),
             #[cfg(test)]
             filtered_scans: Default::default(),
+            #[cfg(test)]
+            nearest_scans: Default::default(),
             store: Some(std::sync::Arc::new(store)),
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),
