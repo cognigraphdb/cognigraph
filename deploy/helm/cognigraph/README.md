@@ -46,6 +46,10 @@ helm install cognigraph ./deploy/helm/cognigraph -n cognigraph \
 
 Probes: liveness `GET /health`, readiness `GET /health/database` (503 until the
 store is open), startup probe allows five minutes for a large resident store.
+While a new version moves the store to a new format, `/health` answers 200 with
+`"status": "upgrading"`, so the pod is not restarted however long that takes,
+and it is not ready until the end. The volume needs room for a second copy of
+`cognigraph.redb` meanwhile.
 
 ## Sizing
 

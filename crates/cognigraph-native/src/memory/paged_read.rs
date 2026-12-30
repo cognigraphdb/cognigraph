@@ -10,6 +10,7 @@ use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 
 use crate::storage_snapshot::StoreSnapshot;
+use crate::stored_vector::StoredVector;
 
 use super::{NativeBackend, NativeState};
 
@@ -23,9 +24,9 @@ pub(super) struct PagedRead<'a> {
 }
 
 impl PagedRead<'_> {
-    /// One document of that moment as stored, with its vector.
-    pub(super) fn stored(&self, collection: &str, key: &str) -> Result<Option<Value>> {
-        self.snapshot.document(collection, key)
+    /// The vector of one document of that moment.
+    pub(super) fn vector(&self, collection: &str, key: &str) -> Result<Option<StoredVector>> {
+        self.snapshot.vector(collection, key)
     }
 
     pub(super) fn snapshot(&self) -> &StoreSnapshot<'_> {

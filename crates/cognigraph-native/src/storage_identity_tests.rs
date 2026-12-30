@@ -1,4 +1,5 @@
 use super::*;
+use crate::storage_rows::VectorWrite;
 
 struct TempDir(std::path::PathBuf);
 impl TempDir {
@@ -60,8 +61,16 @@ fn schema_one_upgrade_preserves_rows_and_commits_identity_atomically() {
             .unwrap()
             .unwrap()
             .value(),
-        3
+        SCHEMA_VERSION
     );
+    // The document is in two rows now, one without its vector.
+    let txn = store.db.begin_read().unwrap();
+    let rows = txn.open_table(DOCUMENTS).unwrap();
+    let row = rows.get("docs\0a").unwrap().unwrap().value().to_string();
+    assert!(!row.contains("embedding"), "{row}");
+    let vectors = txn.open_table(crate::storage_rows::VECTORS).unwrap();
+    assert!(vectors.get("docs\0a").unwrap().is_some());
+    drop((rows, vectors, txn));
     drop(store);
     let reopened = RedbStore::open(&path).unwrap();
     assert_eq!(reopened.database_id(), database_id);
@@ -71,6 +80,7 @@ fn schema_one_upgrade_preserves_rows_and_commits_identity_atomically() {
             collection: "docs",
             key: "a",
             doc: &doc,
+            vector: VectorWrite::Given,
         }])
         .unwrap();
     let changed_revision = reopened.data_revision().unwrap();
@@ -82,7 +92,8 @@ fn schema_one_upgrade_preserves_rows_and_commits_identity_atomically() {
             .apply(&[StoreOp::PutDocument {
                 collection: "invalid\0name",
                 key: "a",
-                doc: &doc
+                doc: &doc,
+                vector: VectorWrite::Given,
             }])
             .is_err()
     );
@@ -92,7 +103,7 @@ fn schema_one_upgrade_preserves_rows_and_commits_identity_atomically() {
 }
 
 #[test]
-fn schema_three_missing_or_corrupt_identity_fails_closed() {
+fn a_store_with_a_missing_or_corrupt_identity_fails_closed() {
     for missing in [true, false] {
         let dir = TempDir::new();
         let path = dir.0.join("corrupt.redb");

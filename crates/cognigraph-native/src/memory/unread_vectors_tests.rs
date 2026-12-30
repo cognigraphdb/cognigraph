@@ -1,18 +1,19 @@
-//! Reads leave the stored vector out, so they do not parse it either. One row
-//! here has a vector that no parser takes: a read that returns the row has not
-//! looked at the numbers. Vectors are most of a row's text, and parsing them
-//! was most of the time of every walk over a paged collection.
+//! Reads leave the stored vector out, so they do not read it either, and a
+//! write that does not change it neither reads nor writes it. Vectors here are
+//! damaged or gone, which any use of them reports. They are most of a document,
+//! and were most of the time of every walk over a paged collection.
 
 use cognigraph_core::{
-    CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp, TraversalOpts,
-    VectorSearchOpts,
+    BatchOp, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp,
+    TraversalOpts, VectorSearchOpts,
 };
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{NativeBackend, StorageMode, VectorMode};
-use crate::storage::{DOCUMENTS, composite_key};
+use crate::storage::composite_key;
+use crate::storage_rows::VECTORS;
 
 struct Dir(std::path::PathBuf);
 
@@ -35,23 +36,35 @@ impl Drop for Dir {
     }
 }
 
-/// Puts a second point into the first number of a stored vector.
+/// What no vector is stored as.
+const DAMAGED: &[u8] = b"\x01damaged";
+
+/// Damages the stored vector of a document.
 fn damage(backend: &NativeBackend, collection: &str, key: &str) {
     let txn = backend.require_store().unwrap().db.begin_write().unwrap();
     {
-        let mut table = txn.open_table(DOCUMENTS).unwrap();
+        let mut table = txn.open_table(VECTORS).unwrap();
         let row = composite_key(collection, key);
-        let text = table
-            .get(row.as_str())
-            .unwrap()
-            .unwrap()
-            .value()
-            .to_string();
-        let damaged = text.replacen("0.25,", "0.2.5,", 1);
-        assert_ne!(text, damaged);
-        table.insert(row.as_str(), damaged.as_str()).unwrap();
+        assert!(table.insert(row.as_str(), DAMAGED).unwrap().is_some());
     }
     txn.commit().unwrap();
+}
+
+/// Removes every stored vector but that of `docs/d009`.
+fn lose_vectors(backend: &NativeBackend) {
+    let txn = backend.require_store().unwrap().db.begin_write().unwrap();
+    let mut table = txn.open_table(VECTORS).unwrap();
+    table.retain(|row, _| row == "docs\0d009").unwrap();
+    assert_eq!(table.len().unwrap(), 1);
+    drop(table);
+    txn.commit().unwrap();
+}
+
+fn stored_vector(backend: &NativeBackend, collection: &str, key: &str) -> Option<Vec<u8>> {
+    let txn = backend.require_store().unwrap().db.begin_read().unwrap();
+    let table = txn.open_table(VECTORS).unwrap();
+    let row = table.get(composite_key(collection, key).as_str()).unwrap();
+    row.map(|bytes| bytes.value().to_vec())
 }
 
 fn filter(field: &str, op: PredicateOp, value: Value) -> Vec<FieldPredicate> {
@@ -78,8 +91,7 @@ fn index(field: &str, unique: bool) -> IndexDef {
     }
 }
 
-/// 200 documents and their edges in a ring, each with a vector; `d007` and the
-/// edge from it are damaged.
+/// 200 documents and their edges in a ring, each with a vector.
 async fn seed(backend: &NativeBackend) {
     backend
         .ensure_collection("docs", CollectionType::Document)
@@ -106,7 +118,7 @@ fn seven() -> Value {
 }
 
 #[tokio::test]
-async fn no_read_of_a_paged_store_parses_a_vector_that_it_leaves_out() {
+async fn no_read_of_a_paged_store_reads_a_vector_that_it_leaves_out() {
     let dir = Dir::new();
     {
         let backend = dir.open(VectorMode::Sidecar, StorageMode::Paged);
@@ -117,8 +129,7 @@ async fn no_read_of_a_paged_store_parses_a_vector_that_it_leaves_out() {
             .vector_search("docs", &[1.0, 0.0, 0.0], &any)
             .await
             .unwrap();
-        damage(&backend, "docs", "d007");
-        damage(&backend, "links", "l007");
+        lose_vectors(&backend);
     }
     let backend = dir.open(VectorMode::Sidecar, StorageMode::Paged);
     let whole = |rows: Vec<Value>| {
@@ -189,7 +200,7 @@ async fn no_read_of_a_paged_store_parses_a_vector_that_it_leaves_out() {
 }
 
 #[tokio::test]
-async fn a_resident_store_with_a_sidecar_opens_without_parsing_vectors() {
+async fn a_resident_store_with_a_sidecar_opens_without_reading_vectors() {
     let dir = Dir::new();
     {
         let backend = dir.open(VectorMode::Sidecar, StorageMode::Resident);
@@ -216,6 +227,84 @@ async fn a_resident_store_with_a_sidecar_opens_without_parsing_vectors() {
     );
     let error = embedded.err().expect("a vector cannot be read").to_string();
     assert!(error.contains("stored document `docs/d007`"), "{error}");
+}
+
+/// Every way of changing a document that leaves its vector alone, with a
+/// damaged one. A change that names a vector replaces it.
+#[tokio::test]
+async fn a_write_that_leaves_the_vector_alone_does_not_touch_it() {
+    for (storage, unique) in [
+        (StorageMode::Paged, false),
+        (StorageMode::Paged, true),
+        (StorageMode::Resident, true),
+    ] {
+        let dir = Dir::new();
+        let backend = dir.open(VectorMode::Sidecar, storage);
+        seed(&backend).await;
+        if unique {
+            let declared = backend.ensure_index("docs", &index("n", true)).await;
+            declared.unwrap();
+        }
+        damage(&backend, "docs", "d007");
+        damage(&backend, "links", "l007");
+        let read = async |key: &str| {
+            let doc = backend.get_document("docs", key).await.unwrap().unwrap();
+            assert_eq!(stored_vector(&backend, "docs", key).unwrap(), DAMAGED);
+            assert_eq!(doc["_vector"], json!({"dimension": 3}));
+            doc["n"].as_i64().unwrap()
+        };
+
+        let patch = json!({"n": 1007});
+        backend
+            .update_document("docs", "d007", patch)
+            .await
+            .unwrap();
+        assert_eq!(read("d007").await, 1007);
+        let mut whole = backend.get_document("docs", "d007").await.unwrap().unwrap();
+        whole["n"] = json!(1008);
+        backend
+            .replace_document("docs", "d007", whole.clone())
+            .await
+            .unwrap();
+        assert_eq!(read("d007").await, 1008);
+        whole["n"] = json!(1010);
+        let ops = [
+            BatchOp::Update {
+                collection: "docs".into(),
+                key: "d007".into(),
+                merge: json!({"n": 1009}),
+            },
+            BatchOp::Replace {
+                collection: "docs".into(),
+                key: "d007".into(),
+                doc: whole,
+            },
+            BatchOp::Upsert {
+                collection: "docs".into(),
+                doc: json!({"_key": "d007", "n": 1011}),
+            },
+        ];
+        for (op, n) in ops.iter().zip(1009..) {
+            backend.execute_batch(vec![op.clone()]).await.unwrap();
+            assert_eq!(read("d007").await, n);
+        }
+        backend.execute_batch(ops.to_vec()).await.unwrap();
+        assert_eq!(read("d007").await, 1011);
+
+        // A new vector takes the place of the damaged one, and a document
+        // that goes takes it along.
+        let named = json!({"embedding": [0.5]});
+        backend
+            .update_document("docs", "d007", named)
+            .await
+            .unwrap();
+        assert_ne!(stored_vector(&backend, "docs", "d007").unwrap(), DAMAGED);
+        damage(&backend, "docs", "d007");
+        assert!(backend.delete_document("docs", "d007").await.unwrap());
+        assert_eq!(stored_vector(&backend, "docs", "d007"), None);
+        assert!(backend.delete_document("links", "l007").await.unwrap());
+        assert_eq!(stored_vector(&backend, "links", "l007"), None);
+    }
 }
 
 /// An index over the vector stands beside one over another field, and both are

@@ -74,6 +74,15 @@ struct Delta {
     writes: u64,
 }
 
+impl Delta {
+    fn write(&mut self, key: &str, vector: Option<Arc<DeltaSlot>>) {
+        self.writes += 1;
+        let number = self.writes;
+        let written = Written { number, vector };
+        self.rows.part_mut(key).insert(key.into(), written);
+    }
+}
+
 /// The last write of one row.
 #[derive(Clone)]
 struct Written {
@@ -91,6 +100,7 @@ pub(crate) struct SidecarView {
     delta: Delta,
 }
 
+#[derive(Clone)]
 pub(crate) struct DeltaSlot {
     model: Option<String>,
     scale: f64,
@@ -375,11 +385,47 @@ impl VectorSidecar {
             .delta
             .write()
             .map_err(|_| sidecar_err("delta lock poisoned"))?;
-        delta.writes += 1;
-        let number = delta.writes;
-        let written = Written { number, vector };
-        delta.rows.part_mut(key).insert(key.into(), written);
+        delta.write(key, vector);
         Ok(())
+    }
+
+    /// Record a write of a row whose vector it did not change: what the file
+    /// or an earlier write has of it, under the `model` the row names now.
+    pub(crate) fn keep_row(&self, key: &str, model: Option<&str>) -> Result<()> {
+        let mut delta = self
+            .delta
+            .write()
+            .map_err(|_| sidecar_err("delta lock poisoned"))?;
+        let vector = match delta.rows.get(key) {
+            Some(Written { vector, .. }) => vector.clone(),
+            None => self.row(key).map(|row| Arc::new(self.slot(row as usize))),
+        };
+        let vector = vector.map(|mut slot| {
+            if slot.model.as_deref() != model {
+                Arc::make_mut(&mut slot).model = model.map(str::to_owned);
+            }
+            slot
+        });
+        delta.write(key, vector);
+        Ok(())
+    }
+
+    /// What the file has of its row `number`.
+    fn slot(&self, number: usize) -> DeltaSlot {
+        if let Some(extra) = number.checked_sub(self.keys.len()) {
+            return self.extras[extra].1.clone();
+        }
+        let start = HEADER_LEN + number * slot_len(self.dim);
+        let bytes = &self.mmap[start..start + slot_len(self.dim)];
+        let float = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()).into();
+        let id = self.model_slots[number];
+        let model = self.models.iter().find(|(_, model)| **model == id);
+        DeltaSlot {
+            model: model.map(|(name, _)| name.clone()),
+            scale: float(0),
+            norm: float(4),
+            values: bytes[8..].iter().map(|value| *value as i8).collect(),
+        }
     }
 
     /// The number of the file's row with this key: the slots in order, then

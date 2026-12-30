@@ -52,6 +52,7 @@ mimalloc = { version = "3.7.3", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
+redb = "5.0.1"
 cognigraph-governance = { path = "../cognigraph-governance", features = ["pass-counters"] }
 reqwest = { workspace = true }
 # A clock that stands still, for the tests of time limits.

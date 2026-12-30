@@ -73,7 +73,7 @@ impl NativeBackend {
                 tracing::warn!(
                     collection,
                     index = index_name(def),
-                    "index reads `_vector`, which is derived on reads and never stored; it \
+                    "index reads `_vector`, which is a read marker and no field of a document; it \
                      answers no lookup and holds no constraint, and can be dropped"
                 );
             }

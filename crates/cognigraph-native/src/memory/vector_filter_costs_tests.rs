@@ -33,22 +33,24 @@ async fn a_filter_answered_from_the_nearest_is_walked_for_when_that_is_cheaper()
         };
         let mut judged = 0;
         loop {
-            // 32 candidates are ranked, of 100 rows that are judged at most.
-            let (reads, walks) = search(&from(20));
+            // 32 candidates are ranked, of 100 rows that are judged at most,
+            // and the best is read.
+            let (reads, ranked, walks) = search(&from(20));
+            assert_eq!(ranked, 32);
             if walks == 1 {
                 break;
             }
             assert!(reads > 32, "the nearest were judged");
-            judged += reads - 32;
+            judged += reads - 1;
             assert!(judged < documents, "no walk after {judged} rows");
         }
         assert!(judged >= documents / 2, "a walk after {judged} rows");
         for _ in 0..20 {
-            assert_eq!(search(&from(20)), (32, 0));
+            assert_eq!(search(&from(20)), (1, 32, 0));
         }
         // Filters that differ do not add up.
         for group in 21..25 {
-            assert_eq!(search(&from(group)).1, 0);
+            assert_eq!(search(&from(group)).2, 0);
         }
     }
 }
@@ -71,7 +73,7 @@ async fn many_written_rows_are_judged_when_that_is_cheaper() {
     };
     // So many are asked for that the nearest do not do, and a walk is made.
     found(&pair.paged, &[1.0, 0.0], 150, None, &all);
-    assert_eq!(search(), (32, 0));
+    assert_eq!(search(), (1, 32, 0));
 
     let rewrite = async |rows: usize| {
         let update = |i: usize| BatchOp::Update {
@@ -87,45 +89,46 @@ async fn many_written_rows_are_judged_when_that_is_cheaper() {
     // Every row passes, so the nearest 32 do. One of them costs as much as
     // four that were written.
     rewrite(100).await;
-    assert_eq!(search(), (100 + 32, 0), "too few");
+    assert_eq!(search(), (100 + 1, 32, 0), "too few");
     rewrite(150).await;
-    assert_eq!(search(), (32 + 32, 0), "the nearest");
-    assert_eq!(search(), (150 + 32, 0), "the written ones");
-    assert_eq!(search(), (32, 0));
+    assert_eq!(search(), (32 + 1, 32, 0), "the nearest");
+    assert_eq!(search(), (150 + 1, 32, 0), "the written ones");
+    assert_eq!(search(), (1, 32, 0));
     // The same rows many times are few rows.
     for _ in 0..10 {
         rewrite(20).await;
     }
-    assert_eq!(search(), (20 + 32, 0));
+    assert_eq!(search(), (20 + 1, 32, 0));
     // It starts over: the nearest first.
     rewrite(150).await;
-    assert_eq!(search(), (32 + 32, 0));
+    assert_eq!(search(), (32 + 1, 32, 0));
     assert_eq!(pair.paged.sidecar_rebuild_count(), 1);
     pair.check(&all, "all of it");
 }
 
-/// What passes is known: a search reads the ten rows it ranks and, once, each
-/// row written since the last one with the filter.
+/// What passes is known: a search reads the ten vectors it ranks, the three
+/// documents it returns and, once, each one written since the last search with
+/// the filter.
 #[tokio::test]
 async fn only_the_rows_written_since_are_judged() {
     let pair = Pair::new().await;
     let filter = is("group", json!(39));
     let search = |query: [f64; 2]| pair.reads(|| drop(keys(&pair.paged, &query, &filter)));
-    assert_eq!(search([1.0, 0.0]).1, 1);
-    assert_eq!(search([0.6, 0.8]), (10, 0));
+    assert_eq!(search([1.0, 0.0]).2, 1);
+    assert_eq!(search([0.6, 0.8]), (3, 10, 0));
 
     for i in 0..20 {
         pair.update(&format!("v{i:03}"), json!({"seen": true}))
             .await;
     }
-    assert_eq!(search([1.0, 0.0]), (10 + 20, 0));
-    assert_eq!(search([0.6, 0.8]), (10, 0));
+    assert_eq!(search([1.0, 0.0]), (3 + 20, 10, 0));
+    assert_eq!(search([0.6, 0.8]), (3, 10, 0));
     // One of them again, and it passes now.
     pair.update("v003", json!({"group": 39})).await;
-    assert_eq!(search([1.0, 0.0]), (11 + 1, 0));
-    assert_eq!(search([1.0, 0.0]), (11, 0));
+    assert_eq!(search([1.0, 0.0]), (3 + 1, 11, 0));
+    assert_eq!(search([1.0, 0.0]), (3, 11, 0));
     // A deleted row is neither judged nor ranked.
     pair.delete("v003").await;
-    assert_eq!(search([1.0, 0.0]), (10, 0));
+    assert_eq!(search([1.0, 0.0]), (3, 10, 0));
     pair.check(&filter, "all of it");
 }

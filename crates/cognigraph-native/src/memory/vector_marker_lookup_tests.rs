@@ -1,7 +1,6 @@
 //! A store written before the read marker was refused as an index field can
-//! still hold a definition over `_vector`. The marker is derived on reads and
-//! never stored, so no write or build can hold entries for it: such a
-//! definition must never answer a lookup or hold a constraint. Equality
+//! still hold a definition over `_vector`. The marker is no field of the
+//! document, so no write or build can hold entries for it: such a definition must never answer a lookup or hold a constraint. Equality
 //! filters on the marker read the same rows as a scan, in every mode,
 //! through every kind of write and a reopen.
 

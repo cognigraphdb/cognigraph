@@ -279,7 +279,10 @@ version that wrote it or by restoring the control store.
     `"adopt_existing_store": true`) — users must be recreated. Without the
     flag, creation refuses a name whose store files are already in the data
     directory, so leftover files are never attached by accident; with it,
-    creation refuses when there is no `{name}.redb` to adopt.
+    creation refuses when there is no `{name}.redb` to adopt. Files that an
+    older version quarantined can have an earlier format: creation refuses them with
+    503 until `cognigraph store upgrade acme.redb` or the next start has
+    [moved them](recovery.md#upgrading-to-2190-the-store-is-rewritten).
     **Purge** (actual data removal) is deliberately manual: inspect the
     quarantined entries and remove the selected files and directories under
     your retention policy. Tantivy quarantines are directories.
@@ -289,10 +292,11 @@ version that wrote it or by restoring the control store.
 - **Backup/restore per tenant**: `cognigraph export/import` under a
   tenant user operates on that tenant's store by construction (the
   facade routes it). File-level: each tenant is one redb file.
-- **Native schema upgrade**: a newer binary upgrades each tenant database in
-  place the first time it opens it, older binaries then refuse that file, and
-  its derivatives rebuild once; see
-  [schema upgrade and rollback](../architecture/native-storage.md#schema-upgrade-and-rollback).
+- **Native schema upgrade**: a newer binary moves the databases of all tenants
+  to its format before it takes requests, and older binaries then refuse these
+  files; see
+  [upgrading](recovery.md#upgrading-to-2190-the-store-is-rewritten) and
+  [what an upgrade keeps](../architecture/native-storage.md#schema-upgrade-and-rollback).
   Retain a pre-upgrade backup of every tenant file for binary rollback, or use
   JSON export/import into a separate older database. Normal restarts retain
   identity. Restoring a physical backup preserves its UUIDs, and new commits

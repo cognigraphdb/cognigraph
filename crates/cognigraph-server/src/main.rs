@@ -69,6 +69,7 @@ mod tenancy;
 mod test_counting;
 #[cfg(test)]
 mod test_faults;
+mod upgrading;
 
 use axum::Router;
 use tracing_subscriber::EnvFilter;
@@ -260,6 +261,7 @@ async fn serve() {
                     Box::new(move |tenant| {
                         let file = tenancy::safe_tenant_file(tenant)?;
                         let path = factory_dir.join(file);
+                        upgrading::refuse_earlier(&path)?;
                         let backend = cognigraph_native::NativeBackend::open_with_budget(
                             path.to_string_lossy().as_ref(),
                             mode,
@@ -275,6 +277,16 @@ async fn serve() {
                 .with_data_dir(dir),
             )
         });
+
+    let limits = serve::ServeLimits {
+        header_read_timeout: std::time::Duration::from_secs(config.header_read_timeout_secs),
+        send_timeout: std::time::Duration::from_secs(config.request_timeout_secs),
+        max_connections: config.max_connections,
+        shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_secs),
+    };
+    let upgrading = upgrading::upgrade(upgrading::Stores::of(&config), config.listen_addr, limits)
+        .await
+        .unwrap_or_else(|error| panic!("Failed to upgrade the storage: {error}"));
 
     // The raw single-store backend handle. AppState wraps its backend in
     // the system-collection guard (state.rs), so the AuthProvider — which
@@ -533,7 +545,7 @@ async fn serve() {
         let auth_backend: std::sync::Arc<dyn GraphBackend> = match &config.data_dir {
             #[cfg(feature = "enterprise")]
             Some(dir) => {
-                let path = std::path::Path::new(dir).join("_control.redb");
+                let path = std::path::Path::new(dir).join(tenancy::CONTROL_STORE);
                 std::sync::Arc::new(
                     NativeBackend::open(path.to_string_lossy().as_ref())
                         .expect("Failed to open the tenancy control store"),
@@ -825,9 +837,13 @@ async fn serve() {
     let jobs = state.jobs.clone();
     let app = app.with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(config.listen_addr)
-        .await
-        .expect("Failed to bind");
+    let stopped = serve::stop_signal();
+    let listener = match upgrading {
+        Some(upgrading) => upgrading.finish().await,
+        None => tokio::net::TcpListener::bind(config.listen_addr)
+            .await
+            .expect("Failed to bind"),
+    };
 
     tracing::info!(
         addr = %config.listen_addr,
@@ -835,30 +851,11 @@ async fn serve() {
         "CogniGraph server listening"
     );
 
-    let limits = serve::ServeLimits {
-        header_read_timeout: std::time::Duration::from_secs(config.header_read_timeout_secs),
-        send_timeout: std::time::Duration::from_secs(config.request_timeout_secs),
-        max_connections: config.max_connections,
-        shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_secs),
-    };
     #[cfg(feature = "enterprise")]
     let shutdown_jobs = jobs.clone();
     let signal = async move {
-        let ctrl_c = tokio::signal::ctrl_c();
-        #[cfg(unix)]
-        {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .expect("failed to install SIGTERM handler");
-            tokio::select! {
-                _ = ctrl_c => {},
-                _ = term.recv() => {},
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            ctrl_c.await.ok();
-        }
+        stopped.await;
+        tracing::info!("shutdown signal received, draining connections and checkpointing jobs");
         // Jobs stop taking steps at the signal; their checkpoints are
         // awaited alongside the connection drain.
         #[cfg(feature = "enterprise")]

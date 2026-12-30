@@ -1,8 +1,9 @@
 # Native Backend Storage Model
 
 Status: implemented with M3 (2026-07-02); identity metadata added with schema
-2 (2026-09-08); the store is at schema 3 since v2.7.26, which added the
-unique-index tables. Applies to `cognigraph-native`.
+2 (2026-09-08), unique-index tables with schema 3 (v2.7.26); the store is at
+schema 4 since v2.19.0, which gave vectors a table of their own. Applies to
+`cognigraph-native`.
 
 ## Design
 
@@ -17,9 +18,9 @@ redb-durable**:
   document lookups, listings and traversals use the in-memory tree.
   Embedded search uses resident vectors. Persistent sidecar search scans
   quantized candidates from the mapped index and in-memory changes. It
-  reads each candidate's full redb row for exact reranking, even in
-  resident mode. Using the vector and returned document from that one
-  row keeps their revisions together. CGQL uses the same search path.
+  reads each candidate's vector from redb for exact reranking, even in
+  resident mode, and then the documents of the best. One snapshot of the
+  store gives both, so they belong together. CGQL uses the same search path.
 - When a storage path is configured, every write operation is **written
   through** to a [redb](https://github.com/cberner/redb) database and
   committed *before* the in-memory state is mutated. If the commit fails, the
@@ -73,16 +74,17 @@ Why this shape first:
 Accepted limitation (resident mode, the default): **the dataset must fit in RAM**, where small documents take several times their size as JSON ([capacity notes](../operations/running.md#capacity-notes)). Paged mode lifts this to a keys-resident ceiling. That is consistent with
 the product's current scale target and is revisited in "Migration path" below.
 
-## redb schema (version 3)
+## redb schema (version 4)
 
-Four data tables plus metadata and identity:
+Five data tables plus metadata and identity:
 
 | Table | Key | Value |
 |-------|-----|-------|
-| `meta` | `&str` (`"schema_version"`, `"data_generation"`) | `u32` — schema `3`, numeric mutation generation |
-| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — the database identity (kept by every open and write; replaced once by a schema upgrade), unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
+| `meta` | `&str` (`"schema_version"`, `"data_generation"`) | `u32` — schema `4`, numeric mutation generation |
+| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — the database identity (kept by every open and write; replaced once by an upgrade from schema 1 or 2), unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
 | `collections` | `&str` collection name | `u8` — `0` = Document, `1` = Edge |
-| `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON |
+| `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON, as a read returns it: without its `embedding`, with the `_vector` marker |
+| `vectors` | the same key as in `documents`; a row only where the document has an `embedding` | `&[u8]` — the `embedding`; its first byte names the form |
 | `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved |
 | `index_entries` | `&str` composite `"{collection}\u{0}{index}\u{0}{value key}"` | `&str` — the document key holding that value under a unique index |
 
@@ -92,6 +94,20 @@ Notes:
   redb table per collection. Prefix ranges (`"{name}\u{0}"` ..
   `"{name}\u{1}"`) give per-collection iteration in key order, which matches
   the in-memory `BTreeMap` ordering exactly.
+- A vector stands apart from its document because redb reads a value whole: a
+  read that needs no vector then takes none from the disk, and neither does a
+  write that leaves the vector alone. Both rows of a document change in one
+  transaction, and a read transaction sees both as of one moment.
+- The first byte of a `vectors` row is `1` for an array of numbers, stored as
+  64-bit little-endian floats; `2` for the same with one bit per number in
+  front, set for those written as JSON integers; `3` for the JSON text of
+  every other `embedding` (a string, an object, a list with something else than
+  numbers in it, an integer beyond 2^53). A document whose marker tells of a vector that is not
+  there, or that has another length, is reported by name by every read that
+  puts the two together: an export, a start with embedded vectors, a build of a
+  `.vectors` file and `cognigraph store check`. An `embedding` that is no
+  vector, such as a string or `null`, has no marker, so the loss of its row alone
+  would not be noticed.
 - Consequently, collection names and document keys **must not contain
   `\u{0}`**. Writes reject offending names with a validation error in
   every storage mode, the in-memory one included, so an export of any store
@@ -115,9 +131,9 @@ Notes:
   reads, listings, update and replace results, batch results, search hits,
   traversal vertices), and filters and projections see that same document,
   so a predicate or projection on `embedding` answers the same in every
-  mode. The stored document keeps it: redb holds the whole document, a
-  snapshot export returns it as written, and a partial update that does not
-  name it leaves it as it was. In embedded mode the packed vector is exact:
+  mode. The store keeps it: a snapshot export returns it as written, and a
+  partial update that does not name it leaves it as it was. The packed vector,
+  in the store and in memory in embedded mode, is exact:
   components written as JSON integers come back as integers, and an
   `embedding` that is not an array of numbers each exactly representable as
   a 64-bit float (a string, an object, an integer beyond 2^53) is held as
@@ -125,13 +141,10 @@ Notes:
   so scores are those of the stored JSON numbers.
 - In place of the vector, a read carries a read-only `_vector:
   {"dimension": n}` when the stored `embedding` is a non-empty array of
-  numbers. The marker is derived where every mode splits the vector off the
-  document (the resident tree, the paged document cache, a paged read), so a
-  read pays nothing for it; it is never stored. Every write path drops a
-  written `_vector` (stamping, bulk insert, snapshot import), and the whole
-  document a partial update or an export starts from has none. A read of a
-  stored row does not parse the vector: its numbers, most of the row's text,
-  are cut out and counted first (`row_form.rs`). A replace whose
+  numbers. The marker is derived where a write splits the vector off the
+  document, and stored with it, so a read pays nothing for it. Every write path
+  drops a written `_vector` (stamping, bulk insert, snapshot import), and an
+  export leaves it out. A replace whose
   body carries `_vector` and no `embedding` takes the stored vector over,
   so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
@@ -150,8 +163,6 @@ Notes:
   collection.
   The value key is the canonical JSON array of the indexed values. Dropping a
   collection removes its definitions and entries in the same transaction.
-  Version 2 files upgrade additively; the metadata-only upgrade path
-  re-stamps the identity UUIDs once.
 - Durability: redb's default commit durability (fsync per commit). One
   backend write operation = one transaction. The exception is a CGQL
   statement that writes more than one row: each row is still its own
@@ -243,8 +254,8 @@ back with the same digits.
   (`GraphBackend::export_snapshot_chunks`, which `GET /api/admin/export`
   streams). With a redb file (resident, sidecar or paged) it reads one redb
   read transaction: a consistent view of the moment the export starts, taken
-  without the state lock, so writers do not wait, and stored document text is
-  copied as it is, so memory is one chunk (about 64 KiB) plus one document.
+  without the state lock, so writers do not wait. Each document gets its vector
+  back on the way, so memory is one chunk (about 64 KiB) plus one document.
   Each collection's `type` and `indexes` come before its `documents`. The read
   transaction keeps the pages it sees until the export ends, so a long export
   during heavy writing lets the file grow until then. Without a file
@@ -277,15 +288,31 @@ advances its revision.
 
 ### Schema upgrade and rollback
 
-Schema upgrades are atomic and metadata-only. A schema-3 binary (v2.7.26 and
-later) opening a schema-1 or schema-2 file writes a new `database_id` and
-`data_revision`, adds the unique-index tables and sets the schema marker to 3,
-without rewriting user rows or advancing their numeric generation. Because the
-identity changes, existing derivatives (`.vectors` sidecars and `.tantivy`
-indexes) are not reused: they rebuild once under the new identity. **Older
-binaries reject the upgraded file** as a schema newer than they support.
-Downgrade uses a pre-upgrade backup or imports a JSON export into a separate
-database using the older binary. A schema-3 store with missing or malformed
+A schema-4 binary (v2.19.0 and later) that opens a store of schema 1, 2 or 3
+moves it: it copies the store into a new file beside it, `<store>.upgrade`,
+splits each document and its vector on the way, sets the schema marker to 4, makes the new file durable
+and renames it over the old one.
+
+- **Whole or not at all.** Until the rename the old file is not changed, and a
+  binary that wrote it still opens it. A move that stops (an error, a kill, a
+  power failure) begins again on the next open, and what is left of the last is
+  removed. The old file stays locked meanwhile, so that no other
+  process can write to it.
+- **What is kept.** Documents, vectors, indexes, the numeric generation and the
+  permissions of the file. From schema 3 also `database_id` and every revision,
+  so existing derivatives (`.vectors` sidecars and `.tantivy` indexes) are used
+  as before. A store of schema 1 or 2 gets a new identity, and its derivatives
+  are built once more. A row that cannot be parsed is named in the log and copied as
+  it is, for a [repair](../operations/recovery.md#unreadable-document-row).
+- **What it takes.** Room for the new file beside the old one, and
+  the time to read and write every document once. The
+  [upgrade guide](../operations/recovery.md#upgrading-to-2190-the-store-is-rewritten) says how to
+  choose the moment, and what the server answers meanwhile.
+
+**Older binaries reject the upgraded file** as a schema newer than they support,
+and the old file is not kept. Downgrade uses a pre-upgrade backup or imports a
+JSON export into a separate
+database using the older binary. A schema-4 store with missing or malformed
 identity records refuses to open instead of silently generating another identity.
 
 ## Migration path beyond v1
@@ -609,7 +636,7 @@ snapshot that declares one, the first lookup) for an index with a field on
 `embedding` reads each row through the same stored-document path the writes
 use, in every mode. For any other index the row without its vector gives the
 same entries. `_vector` is
-derived on reads and never stored, so a declaration over it is refused. A
+a read marker and no field of a document, so a declaration over it is refused. A
 definition over `_vector` that an earlier version recorded holds no entries,
 answers no lookup and enforces nothing: filters on the marker scan, and
 opening the store logs a warning naming it so it can be dropped. An export

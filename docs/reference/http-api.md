@@ -106,11 +106,11 @@ result cache stores the rows as returned.
 A read says that a vector is stored instead: when a document's `embedding` is
 a non-empty array of numbers, every read of it (the same reads as above)
 carries a read-only `_vector` field, `{"dimension": 384}` for a
-384-component vector. The marker is never stored and a written `_vector` is
-ignored on every write, with one meaning: a replace (`PUT`, a batch
-`replace`, CGQL `REPLACE`) whose body carries `_vector` and no `embedding`
-keeps the stored vector, so writing back a document as it was read does not
-drop it. A replace with neither removes the vector, and a partial update that
+384-component vector. The marker is no field of the document: an export
+leaves it out, and a written `_vector` is ignored on every write, with one
+meaning: a replace (`PUT`, a batch `replace`, CGQL `REPLACE`) whose body
+carries `_vector` and no `embedding` keeps the stored vector, so writing back
+a document as it was read does not drop it. A replace with neither removes the vector, and a partial update that
 does not name `embedding` keeps it. `_vector` is reserved: a document field
 of that name is not stored.
 
@@ -811,7 +811,7 @@ trust boundary.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
-| POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
+| POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400), and so is one of an earlier format until it is [moved](../operations/recovery.md#upgrading-to-2190-the-store-is-rewritten) (503) |
 | POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
 | DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. If the running job step exceeds `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`, the request returns 409. The outer request deadline can return 408 first, even with a persisted deletion intent. After either response, check the original incarnation and `deleting_since` with GET before retrying. A pending deletion can finish on retry or at startup. A concurrent delete that already removed the record leaves the delayed request with `deleted: false`. A changed tenant identity or deletion marker returns 409 without touching the replacement. Check the current tenant before retrying. The default tenant cannot be deleted |
@@ -838,7 +838,7 @@ Both routes need the Admin scope.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/health` | Service health check |
+| GET | `/health` | Service health check: version, edition and the status `ok`, or `upgrading` while a new version moves its stores to a new format; every other path answers 503 then |
 | GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected, with the cause in the server log only. In multi-tenant mode it checks the control store (without authentication, the data directory) and opens no tenant store |
 | GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime, walks and reuses of vector filters) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
 | GET | `/openapi.yaml` | Current OpenAPI specification |

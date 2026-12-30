@@ -13,19 +13,23 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::row_form::Form;
+use crate::storage_rows::{
+    DocumentTables, VECTORS, VectorWrite, Vectors, keys_with_prefix, vector_of,
+};
+use crate::stored_vector::StoredVector;
 
-const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
+pub(crate) const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
 pub(crate) const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
 pub(crate) const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
-const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
+pub(crate) const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
 /// `"{collection}\0{index}"` -> JSON `IndexDef`.
 pub(crate) const INDEXES: TableDefinition<'_, &str, &str> = TableDefinition::new("indexes");
 /// `"{collection}\0{index}\0{value key}"` -> document key.
 pub(crate) const INDEX_ENTRIES: TableDefinition<'_, &str, &str> =
     TableDefinition::new("index_entries");
 
-/// Version 3 adds the two index tables; the upgrade is additive.
-const SCHEMA_VERSION: u32 = 3;
+/// Version 4 keeps vectors in a table of their own (`storage_rows.rs`).
+pub(crate) const SCHEMA_VERSION: u32 = 4;
 const DATA_GENERATION_KEY: &str = "data_generation";
 /// `IDENTITY` key prefix of a collection's last committed revision:
 /// `"collection_revision\0{collection}"`.
@@ -53,6 +57,7 @@ pub(crate) enum StoreOp<'a> {
         collection: &'a str,
         key: &'a str,
         doc: &'a Value,
+        vector: VectorWrite,
     },
     DeleteDocument {
         collection: &'a str,
@@ -110,9 +115,12 @@ pub(crate) struct Committed {
 pub(crate) struct RedbStore {
     pub(crate) db: Database,
     database_id: String,
-    /// Tests: document rows read through `get_document_raw`.
+    /// Tests: documents read by their key.
     #[cfg(test)]
     pub(crate) row_reads: std::sync::atomic::AtomicU64,
+    /// Tests: vectors read by the key of their document.
+    #[cfg(test)]
+    pub(crate) vector_reads: std::sync::atomic::AtomicU64,
     /// Tests: a (collection, key) row whose every read fails, as an I/O
     /// error or an unreadable row would.
     #[cfg(test)]
@@ -124,6 +132,16 @@ pub(crate) struct RedbStore {
     /// Tests: whole-collection reads through `for_each_document`.
     #[cfg(test)]
     pub(crate) document_scans: std::sync::atomic::AtomicU64,
+}
+
+/// Names a store, and the state of its data, as no other is named.
+pub(crate) fn new_identity(identity: &mut redb::Table<'_, &str, &str>) -> Result<()> {
+    for key in ["database_id", "data_revision"] {
+        identity
+            .insert(key, Uuid::new_v4().to_string().as_str())
+            .map_err(store_err)?;
+    }
+    Ok(())
 }
 
 fn collection_revision_key(collection: &str) -> String {
@@ -206,24 +224,6 @@ pub(crate) fn composite_key(collection: &str, key: &str) -> String {
     format!("{collection}{SEP}{key}")
 }
 
-/// Every key of `table` that starts with `prefix`. Prefixes end in the
-/// NUL separator, so the exclusive upper bound is the prefix with that
-/// final NUL replaced by the next byte: everything under the prefix sorts
-/// below it and nothing else sorts between.
-fn keys_with_prefix<T: ReadableTable<&'static str, &'static str>>(
-    table: &T,
-    prefix: &str,
-) -> Result<Vec<String>> {
-    let base = prefix.strip_suffix(SEP).unwrap_or(prefix);
-    let end = format!("{base}\u{1}");
-    table
-        .range(prefix..end.as_str())
-        .map_err(store_err)?
-        .map(|entry| entry.map(|(key, _)| key.value().to_string()))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(store_err)
-}
-
 fn collection_type_to_u8(collection_type: CollectionType) -> u8 {
     match collection_type {
         CollectionType::Document => 0,
@@ -240,7 +240,8 @@ pub(crate) fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
 }
 
 impl RedbStore {
-    /// Create or open the database at `path` and validate the schema version.
+    /// Create or open the database at `path`, moved to the current schema
+    /// version if it has an earlier one.
     #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
         Self::open_with_page_cache(path, None)
@@ -252,13 +253,7 @@ impl RedbStore {
         path: &Path,
         page_cache_bytes: Option<usize>,
     ) -> Result<Self> {
-        let db = match page_cache_bytes {
-            Some(bytes) => redb::Builder::new()
-                .set_cache_size(bytes)
-                .create(path)
-                .map_err(store_err)?,
-            None => Database::create(path).map_err(store_err)?,
-        };
+        let db = crate::storage_upgrade::open_current(path, page_cache_bytes)?;
 
         let txn = db.begin_write().map_err(store_err)?;
         let database_id;
@@ -270,21 +265,13 @@ impl RedbStore {
                 .map(|guard| guard.value());
             match version {
                 Some(v) if v > SCHEMA_VERSION => {
-                    return Err(store_err(format!(
-                        "database schema version {v} is newer than supported {SCHEMA_VERSION}"
-                    )));
+                    return Err(crate::storage_upgrade::newer_than_supported(v));
                 }
                 _ => {}
             }
             let mut identity = txn.open_table(IDENTITY).map_err(store_err)?;
-            if version != Some(SCHEMA_VERSION) {
-                // Atomic metadata-only upgrade. Older binaries must reject
-                // this version: they cannot maintain the revision UUID.
-                for key in ["database_id", "data_revision"] {
-                    identity
-                        .insert(key, Uuid::new_v4().to_string().as_str())
-                        .map_err(store_err)?;
-                }
+            if version.is_none() {
+                new_identity(&mut identity)?;
                 meta.insert("schema_version", SCHEMA_VERSION)
                     .map_err(store_err)?;
             }
@@ -326,6 +313,7 @@ impl RedbStore {
             // missing tables.
             txn.open_table(COLLECTIONS).map_err(store_err)?;
             txn.open_table(DOCUMENTS).map_err(store_err)?;
+            txn.open_table(VECTORS).map_err(store_err)?;
             txn.open_table(INDEXES).map_err(store_err)?;
             txn.open_table(INDEX_ENTRIES).map_err(store_err)?;
         }
@@ -336,6 +324,8 @@ impl RedbStore {
             database_id,
             #[cfg(test)]
             row_reads: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            vector_reads: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             failing_row: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -375,7 +365,7 @@ impl RedbStore {
     /// Opening the backend validates the schema once, but readiness is a
     /// live question: a later redb/read failure must make `/health/database`
     /// fail instead of inheriting the in-memory backend's unconditional
-    /// success. Touch the metadata record and both data tables in one read
+    /// success. Touch the metadata record and the data tables in one read
     /// transaction without scanning user data.
     pub(crate) fn ping(&self) -> Result<()> {
         let txn = self.db.begin_read().map_err(store_err)?;
@@ -385,6 +375,7 @@ impl RedbStore {
         }
         txn.open_table(COLLECTIONS).map_err(store_err)?;
         txn.open_table(DOCUMENTS).map_err(store_err)?;
+        txn.open_table(VECTORS).map_err(store_err)?;
         Ok(())
     }
 
@@ -399,7 +390,8 @@ impl RedbStore {
     )> {
         let mut collections: HashMap<String, std::collections::BTreeMap<String, Value>> =
             HashMap::new();
-        let collection_types = self.load_each(Form::Stored, |collection, key, doc| {
+        let collection_types = self.load_each(true, |collection, key, doc, vector| {
+            let doc = crate::storage_rows::with_vector(doc, vector.as_ref());
             collections
                 .entry(collection.to_string())
                 .or_default()
@@ -411,13 +403,14 @@ impl RedbStore {
         Ok((collections, collection_types))
     }
 
-    /// Every document in `form`, handed to `put` one at a time as it is
-    /// parsed, so the caller never holds more than it keeps; returns the
-    /// collection types.
+    /// Every document as reads return it, with its vector beside it when
+    /// `vectors` are wanted, handed to `put` one at a time as it is parsed, so
+    /// the caller never holds more than it keeps; returns the collection
+    /// types.
     pub(crate) fn load_each(
         &self,
-        form: Form,
-        mut put: impl FnMut(&str, &str, Value),
+        vectors: bool,
+        mut put: impl FnMut(&str, &str, Value, Option<StoredVector>),
     ) -> Result<HashMap<String, CollectionType>> {
         let txn = self.db.begin_read().map_err(store_err)?;
         let mut collection_types = HashMap::new();
@@ -429,6 +422,7 @@ impl RedbStore {
             collection_types.insert(name, collection_type_from_u8(value.value())?);
         }
 
+        let mut vectors = vectors.then(|| Vectors::open(&txn, None)).transpose()?;
         let docs_table = txn.open_table(DOCUMENTS).map_err(store_err)?;
         for entry in docs_table.iter().map_err(store_err)? {
             let (key, value) = entry.map_err(store_err)?;
@@ -436,7 +430,15 @@ impl RedbStore {
             let Some((collection, doc_key)) = composite.split_once(SEP) else {
                 return Err(store_err(format!("malformed document key `{composite}`")));
             };
-            put(collection, doc_key, form.parse(composite, value.value())?);
+            let doc = parse_stored(composite, value.value())?;
+            let vector = match &mut vectors {
+                Some(vectors) => {
+                    let bytes = vectors.of(composite)?;
+                    vector_of(composite, &doc, bytes.as_ref().map(|bytes| bytes.value()))?
+                }
+                None => None,
+            };
+            put(collection, doc_key, doc, vector);
         }
 
         Ok(collection_types)
@@ -485,25 +487,9 @@ impl RedbStore {
             .unwrap_or(0))
     }
 
-    /// Read one document's full JSON (the source of truth, including
-    /// fields stripped from memory in sidecar mode).
+    /// Read one whole document, with its vector.
     pub(crate) fn get_document_raw(&self, collection: &str, key: &str) -> Result<Option<Value>> {
-        #[cfg(test)]
-        self.row_reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        #[cfg(test)]
-        self.injected_read_failure(collection, key)?;
-        let txn = self.db.begin_read().map_err(store_err)?;
-        let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
-        match table
-            .get(composite_key(collection, key).as_str())
-            .map_err(store_err)?
-        {
-            Some(guard) => Ok(Some(
-                serde_json::from_str(guard.value()).map_err(store_err)?,
-            )),
-            None => Ok(None),
-        }
+        self.snapshot()?.document(collection, key)
     }
 
     /// Visit every document of `collection` in key order, one row at a
@@ -651,7 +637,7 @@ impl RedbStore {
         }
         {
             let mut collections = txn.open_table(COLLECTIONS).map_err(store_err)?;
-            let mut documents = txn.open_table(DOCUMENTS).map_err(store_err)?;
+            let mut documents = DocumentTables::open(&txn)?;
             let mut indexes = txn.open_table(INDEXES).map_err(store_err)?;
             let mut entries = txn.open_table(INDEX_ENTRIES).map_err(store_err)?;
 
@@ -675,9 +661,7 @@ impl RedbStore {
                     StoreOp::DropCollection { name } => {
                         collections.remove(*name).map_err(store_err)?;
                         let prefix = format!("{name}{SEP}");
-                        for key in keys_with_prefix(&documents, &prefix)? {
-                            documents.remove(key.as_str()).map_err(store_err)?;
-                        }
+                        documents.remove_collection(name)?;
                         for key in keys_with_prefix(&indexes, &prefix)? {
                             indexes.remove(key.as_str()).map_err(store_err)?;
                         }
@@ -689,18 +673,14 @@ impl RedbStore {
                         collection,
                         key,
                         doc,
+                        vector,
                     } => {
                         check_name(collection)?;
                         check_name(key)?;
-                        let json = serde_json::to_string(doc).map_err(store_err)?;
-                        documents
-                            .insert(composite_key(collection, key).as_str(), json.as_str())
-                            .map_err(store_err)?;
+                        documents.put(&composite_key(collection, key), doc, *vector)?;
                     }
                     StoreOp::DeleteDocument { collection, key } => {
-                        documents
-                            .remove(composite_key(collection, key).as_str())
-                            .map_err(store_err)?;
+                        documents.remove(&composite_key(collection, key))?;
                     }
                     StoreOp::PutIndex {
                         collection,

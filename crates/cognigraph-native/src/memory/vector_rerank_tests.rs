@@ -1,4 +1,5 @@
-//! Sidecar re-rank reads: each candidate's row is read from the store once.
+//! What the last step of a sidecar search reads: the vector of each candidate
+//! once, and the documents that it returns.
 
 use std::sync::atomic::Ordering;
 
@@ -34,7 +35,7 @@ async fn paged_backend(dir: &std::path::Path) -> NativeBackend {
 }
 
 #[tokio::test]
-async fn paged_re_rank_reads_each_candidate_row_once() {
+async fn paged_re_rank_reads_each_candidate_vector_once() {
     let dir = std::env::temp_dir().join(format!("cg-vector-rerank-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let backend = paged_backend(&dir).await;
@@ -51,12 +52,14 @@ async fn paged_re_rank_reads_each_candidate_row_once() {
         .unwrap();
 
     let store = backend.require_store().unwrap();
-    let before = store.row_reads.load(Ordering::SeqCst);
+    let counted = [&store.vector_reads, &store.row_reads];
+    let before = counted.map(|count| count.load(Ordering::SeqCst));
     let hits = backend
         .vector_search("vecs", &[1.0, 0.2, 0.8], &opts)
         .await
         .unwrap();
-    let reads = store.row_reads.load(Ordering::SeqCst) - before;
+    let after = counted.map(|count| count.load(Ordering::SeqCst));
+    let reads = [after[0] - before[0], after[1] - before[1]];
 
     assert_eq!(hits.len(), 5);
     assert!(
@@ -64,7 +67,7 @@ async fn paged_re_rank_reads_each_candidate_row_once() {
             .all(|hit| hit.document.get("embedding").is_none())
     );
     // Stage 1 keeps max(4 x limit, 32) = 32 of the 60 rows.
-    assert_eq!(reads, 32, "row reads for 32 re-ranked candidates");
+    assert_eq!(reads, [32, 5], "vectors and documents read");
     drop(backend);
     let _ = std::fs::remove_dir_all(&dir);
 }

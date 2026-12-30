@@ -174,3 +174,47 @@ fn a_view_keeps_the_rows_it_was_taken_with() {
         assert_eq!(found(long, &view), longs);
     }
 }
+
+/// A write that leaves the vector of a row alone changes no score, wherever
+/// the row is: in the file, held apart in it, or written since.
+#[test]
+fn a_row_whose_vector_is_kept_scores_as_before() {
+    let dir = TempDir::new();
+    let revision = Uuid::new_v4();
+    let path = build(&dir, revision);
+    let sidecar = Arc::new(VectorSidecar::open_if_current(&path, revision).unwrap());
+    let vector = Some(&[0.3, 0.1][..]);
+    sidecar.apply_delta("d", vector, Some("model-a")).unwrap();
+    sidecar.apply_delta("c", None, None).unwrap();
+    let find = |query: &[f64], model| {
+        let view = sidecar.view().unwrap();
+        view.scan_top(query, 10, model, |_| true)
+    };
+    let (near, wide) = ([0.7, 0.2], [0.1, 0.2, 0.9]);
+    let before = [find(&near, None), find(&wide, None)];
+    assert_eq!([before[0].len(), before[1].len()], [3, 1]);
+
+    let models = [
+        ("a", Some("model-a")),
+        ("b", None),
+        ("c", Some("model-a")),
+        ("d", Some("model-a")),
+        ("w", Some("model-w")),
+        ("absent", None),
+    ];
+    for _ in 0..2 {
+        for (key, model) in models {
+            sidecar.keep_row(key, model).unwrap();
+        }
+        assert_eq!([find(&near, None), find(&wide, None)], before);
+        assert_eq!(find(&near, Some("model-a")).len(), 2);
+    }
+
+    // The name of the model may change without the vector.
+    for (key, _) in models {
+        sidecar.keep_row(key, Some("model-n")).unwrap();
+    }
+    assert_eq!(find(&near, Some("model-n")), before[0]);
+    assert_eq!(find(&wide, Some("model-n")), before[1]);
+    assert_eq!(find(&near, Some("model-a")), []);
+}

@@ -2,6 +2,7 @@
 //! and reset when a commit did not maintain them.
 
 use super::*;
+use crate::storage_rows::VectorWrite;
 
 struct TempDir(std::path::PathBuf);
 impl TempDir {
@@ -24,6 +25,7 @@ fn put_doc(store: &RedbStore, collection: &str, key: &str) {
             collection,
             key,
             doc: &doc,
+            vector: VectorWrite::Given,
         }])
         .unwrap();
 }
@@ -63,6 +65,7 @@ fn a_commit_moves_only_the_revisions_of_the_collections_it_names() {
                 collection: "a",
                 key: "1",
                 doc: &doc,
+                vector: VectorWrite::Given,
             },
             StoreOp::DeleteDocument {
                 collection: "b",

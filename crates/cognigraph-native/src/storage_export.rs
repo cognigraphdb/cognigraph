@@ -1,7 +1,7 @@
 //! A snapshot export read from one redb read transaction and written out in
 //! chunks. The transaction is a consistent view of the store at the moment
 //! the export starts; no state lock is taken, so writers proceed while the
-//! chunks are consumed, and stored document text is copied as it is, so
+//! chunks are consumed, and one document at a time gets its vector back, so
 //! memory is bounded by one chunk and one document.
 //!
 //! Collections are written in name order, each with its type and index
@@ -24,6 +24,7 @@ use crate::memory::reads_marker;
 use crate::storage::{
     COLLECTIONS, DOCUMENTS, INDEXES, RedbStore, SEP, collection_type_from_u8, store_err,
 };
+use crate::storage_rows::{Vectors, whole, write_whole};
 
 type Documents = redb::OwnedRange<&'static str, &'static str>;
 
@@ -31,14 +32,15 @@ pub(crate) struct StoreChunks {
     typed: Peekable<std::vec::IntoIter<(String, CollectionType)>>,
     indexes: HashMap<String, Vec<Value>>,
     documents: Peekable<Documents>,
+    vectors: Vectors,
     /// The collection whose `documents` object is open.
     current: Option<String>,
     first_collection: bool,
     first_document: bool,
     buf: Vec<u8>,
     finished: bool,
-    /// Documents it refuses are not written; only its collections' stored
-    /// text is parsed to decide.
+    /// Documents it refuses are not written; only those of its collections are
+    /// parsed to decide.
     filter: Option<DocumentFilter>,
 }
 
@@ -88,6 +90,7 @@ impl RedbStore {
             typed: typed.into_iter().peekable(),
             indexes,
             documents,
+            vectors: Vectors::open(&txn, None)?,
             current: None,
             first_collection: true,
             first_document: true,
@@ -124,14 +127,12 @@ impl StoreChunks {
         };
         let composite = key.value();
         let (collection, document_key) = composite.split_once(SEP).unwrap_or(("", composite));
+        let vector = self.vectors.of(composite)?;
+        let vector = vector.as_ref().map(|bytes| bytes.value());
         if let Some(filter) = &self.filter
             && filter.applies_to(collection)
         {
-            let document: Value = serde_json::from_str(text.value()).map_err(|error| {
-                store_err(format!(
-                    "stored document `{collection}/{document_key}` cannot be read: {error}"
-                ))
-            })?;
+            let document = whole(composite, text.value(), vector)?;
             if !filter.keeps(collection, document_key, &document) {
                 return Ok(());
             }
@@ -142,8 +143,7 @@ impl StoreChunks {
         self.first_document = false;
         serde_json::to_writer(&mut self.buf, document_key).map_err(store_err)?;
         self.buf.push(b':');
-        self.buf.extend_from_slice(text.value().as_bytes());
-        Ok(())
+        write_whole(&mut self.buf, composite, text.value(), vector)
     }
 
     fn open(&mut self, name: String, collection_type: CollectionType) -> Result<()> {

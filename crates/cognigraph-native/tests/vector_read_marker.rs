@@ -2,7 +2,7 @@
 //! edge whose `embedding` is a non-empty array of numbers reads back with a
 //! read-only `_vector: {"dimension": n}`, in every storage mode and on every
 //! read (point read, listing, update and replace results, vector and text
-//! hits, traversal vertices and edges). The marker is never stored: a written
+//! hits, traversal vertices and edges). The marker is no field of the document: a written
 //! `_vector` is dropped on every write path, and a snapshot export carries the
 //! `embedding` itself and no marker.
 

@@ -10,8 +10,10 @@ use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::row_form::{Form, parse_read_sized};
+use crate::row_form::Form;
 use crate::storage::{DOCUMENTS, RedbStore, composite_key, parse_stored, revision_in, store_err};
+use crate::storage_rows::{VECTORS, Vectors, read_vector, vector_of, whole, with_vector};
+use crate::stored_vector::StoredVector;
 
 const SEP: char = '\u{0}';
 
@@ -45,9 +47,34 @@ impl StoreSnapshot<'_> {
         self.txn.clone()
     }
 
-    /// One document row as stored, `embedding` included.
+    /// One whole document, `embedding` included.
     pub(crate) fn document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
-        self.row(collection, key, parse_stored)
+        self.row(collection, key, |composite, text| {
+            let table = self.txn.open_table(VECTORS).map_err(store_err)?;
+            let bytes = table.get(composite).map_err(store_err)?;
+            whole(composite, text, bytes.as_ref().map(|bytes| bytes.value()))
+        })
+    }
+
+    /// The `embedding` of one document alone.
+    pub(crate) fn vector(&self, collection: &str, key: &str) -> Result<Option<StoredVector>> {
+        #[cfg(test)]
+        {
+            self.store
+                .vector_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.store.injected_read_failure(collection, key)?;
+        }
+        let table = self.txn.open_table(VECTORS).map_err(store_err)?;
+        let composite = composite_key(collection, key);
+        if let Some(bytes) = table.get(composite.as_str()).map_err(store_err)? {
+            return read_vector(&composite, bytes.value()).map(Some);
+        }
+        // Its document says whether one is missing.
+        match self.read_document(collection, key)? {
+            Some((doc, _)) => vector_of(&composite, &doc, None),
+            None => Ok(None),
+        }
     }
 
     /// One document as reads return it, and its length as JSON text.
@@ -56,7 +83,9 @@ impl StoreSnapshot<'_> {
         collection: &str,
         key: &str,
     ) -> Result<Option<(Value, usize)>> {
-        self.row(collection, key, parse_read_sized)
+        self.row(collection, key, |composite, text| {
+            Ok((parse_stored(composite, text)?, text.len()))
+        })
     }
 
     fn row<T>(
@@ -98,7 +127,7 @@ impl StoreSnapshot<'_> {
             .take(limit.unwrap_or(usize::MAX))
             .map(|entry| {
                 let (key, value) = entry.map_err(store_err)?;
-                Form::Read.parse(key.value(), value.value())
+                parse_stored(key.value(), value.value())
             })
             .collect()
     }
@@ -130,7 +159,7 @@ impl StoreSnapshot<'_> {
             .take(limit)
             .map(|entry| {
                 let (key, value) = entry.map_err(store_err)?;
-                Form::Read.parse(key.value(), value.value())
+                parse_stored(key.value(), value.value())
             })
             .collect()
     }
@@ -164,7 +193,7 @@ impl StoreSnapshot<'_> {
             .map_err(store_err)?
         {
             let (key, value) = entry.map_err(store_err)?;
-            let document = Form::Read.parse(key.value(), value.value())?;
+            let document = parse_stored(key.value(), value.value())?;
             if !prepared.matches(&document) {
                 continue;
             }
@@ -188,6 +217,31 @@ impl StoreSnapshot<'_> {
         form: Form,
         mut visit: impl FnMut(String, Value) -> Result<()>,
     ) -> Result<()> {
+        match form {
+            Form::Read => self.walk(collection, None, |key, doc, _| visit(key, doc)),
+            Form::Stored => self.for_each_with_vector(collection, |key, doc, vector| {
+                visit(key, with_vector(doc, vector.as_ref()))
+            }),
+        }
+    }
+
+    /// The same with each document as reads return it and its vector beside
+    /// it.
+    pub(crate) fn for_each_with_vector(
+        &self,
+        collection: &str,
+        visit: impl FnMut(String, Value, Option<StoredVector>) -> Result<()>,
+    ) -> Result<()> {
+        let vectors = Vectors::open(&self.txn, Some(collection))?;
+        self.walk(collection, Some(vectors), visit)
+    }
+
+    fn walk(
+        &self,
+        collection: &str,
+        mut vectors: Option<Vectors>,
+        mut visit: impl FnMut(String, Value, Option<StoredVector>) -> Result<()>,
+    ) -> Result<()> {
         #[cfg(test)]
         self.store
             .document_scans
@@ -207,7 +261,15 @@ impl StoreSnapshot<'_> {
                 .unwrap_or_default();
             #[cfg(test)]
             self.store.injected_read_failure(collection, &doc_key)?;
-            visit(doc_key, form.parse(key.value(), value.value())?)?;
+            let doc = parse_stored(key.value(), value.value())?;
+            let vector = match &mut vectors {
+                Some(vectors) => {
+                    let bytes = vectors.of(key.value())?;
+                    vector_of(key.value(), &doc, bytes.as_ref().map(|bytes| bytes.value()))?
+                }
+                None => None,
+            };
+            visit(doc_key, doc, vector)?;
         }
         Ok(())
     }

@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use crate::storage::StoreOp;
 
+use super::draft::Draft;
 use super::helpers::{
-    check_shape, collection_mut, document_key, merge_json, stamp_document, stamp_edge,
-    type_mismatch,
+    check_shape, collection_mut, document_key, stamp_document, stamp_edge, type_mismatch,
 };
-use super::{NativeBackend, NativeState, VectorMode, indexes, vectors};
+use super::{NativeBackend, NativeState, indexes};
 
 impl NativeBackend {
     pub(super) fn require_keys(
@@ -41,7 +41,7 @@ impl NativeBackend {
         watch: Option<&cognigraph_core::UpdateWatch>,
     ) -> Result<Vec<Value>> {
         enum Effect {
-            Put { doc: Value },
+            Put(Draft),
             Delete,
         }
         let mut state = self.write_state()?;
@@ -88,10 +88,10 @@ impl NativeBackend {
         let stamp_changed = |collection: &str,
                              key: &str,
                              collection_type: CollectionType,
-                             value: Value|
-         -> Result<Value> {
-            check_shape(collection_type, &value)?;
-            Ok(stamp_document(collection, key, value))
+                             draft: Draft|
+         -> Result<Draft> {
+            check_shape(collection_type, &draft.doc)?;
+            Ok(draft.stamped(collection, key))
         };
         let earlier = |latest: &HashMap<String, HashMap<String, usize>>,
                        collection: &str,
@@ -105,28 +105,23 @@ impl NativeBackend {
          -> bool {
             // Later ops see earlier ops' effects within the batch.
             if let Some(index) = earlier(latest, collection, key) {
-                return matches!(planned[index].3, Effect::Put { .. });
+                return matches!(planned[index].3, Effect::Put(_));
             }
             self.contains_in(state, collection, key)
         };
-        let base_doc = |state: &NativeState,
-                        planned: &[(String, String, CollectionType, Effect)],
-                        latest: &HashMap<String, HashMap<String, usize>>,
-                        collection: &str,
-                        key: &str|
-         -> Result<Option<Value>> {
+        let base = |state: &NativeState,
+                    planned: &[(String, String, CollectionType, Effect)],
+                    latest: &HashMap<String, HashMap<String, usize>>,
+                    collection: &str,
+                    key: &str|
+         -> Result<Option<Draft>> {
             if let Some(index) = earlier(latest, collection, key) {
                 return Ok(match &planned[index].3 {
-                    Effect::Put { doc } => Some(doc.clone()),
+                    Effect::Put(draft) => Some(draft.clone()),
                     Effect::Delete => None,
                 });
             }
-            if (self.paged() || self.vector_mode == VectorMode::Sidecar)
-                && let Some(store) = &self.store
-            {
-                return store.get_document_raw(collection, key);
-            }
-            Ok(state.whole_document(collection, key))
+            self.draft_of(state, collection, key)
         };
 
         for op in &ops {
@@ -151,12 +146,8 @@ impl NativeBackend {
                         &added,
                     );
                     deltas.push((Vec::new(), added));
-                    planned.push((
-                        collection.clone(),
-                        key,
-                        collection_type,
-                        Effect::Put { doc },
-                    ));
+                    let put = Effect::Put(Draft::given(doc));
+                    planned.push((collection.clone(), key, collection_type, put));
                 }
                 BatchOp::Update {
                     collection,
@@ -173,22 +164,24 @@ impl NativeBackend {
                             key: key.clone(),
                         });
                     }
-                    let mut updated = base_doc(&state, &planned, &latest, collection, key)?
-                        .ok_or_else(|| CogniGraphError::DocumentNotFound {
-                            collection: collection.clone(),
-                            key: key.clone(),
+                    let current =
+                        base(&state, &planned, &latest, collection, key)?.ok_or_else(|| {
+                            CogniGraphError::DocumentNotFound {
+                                collection: collection.clone(),
+                                key: key.clone(),
+                            }
                         })?;
-                    let removed = indexes::entries_of(&state, collection, &updated);
-                    merge_json(&mut updated, merge.clone());
-                    let doc = stamp_changed(collection, key, collection_type, updated)?;
-                    let added = indexes::check(&state, &shadow, collection, key, &doc)?;
+                    let removed = indexes::entries_of(&state, collection, &current.doc);
+                    let updated = current.merged(merge.clone());
+                    let draft = stamp_changed(collection, key, collection_type, updated)?;
+                    let added = indexes::check(&state, &shadow, collection, key, &draft.doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
                     planned.push((
                         collection.clone(),
                         key.clone(),
                         collection_type,
-                        Effect::Put { doc },
+                        Effect::Put(draft),
                     ));
                 }
                 BatchOp::Replace {
@@ -203,22 +196,21 @@ impl NativeBackend {
                             key: key.clone(),
                         });
                     }
-                    let previous = base_doc(&state, &planned, &latest, collection, key)?;
+                    let previous = base(&state, &planned, &latest, collection, key)?;
                     let removed = previous
                         .as_ref()
-                        .map(|old| indexes::entries_of(&state, collection, old))
+                        .map(|old| indexes::entries_of(&state, collection, &old.doc))
                         .unwrap_or_default();
-                    let mut doc = doc.clone();
-                    vectors::keep_read_vector(&mut doc, previous.as_ref());
-                    let doc = stamp_changed(collection, key, collection_type, doc)?;
-                    let added = indexes::check(&state, &shadow, collection, key, &doc)?;
+                    let replaced = Draft::over(previous.as_ref(), doc.clone());
+                    let draft = stamp_changed(collection, key, collection_type, replaced)?;
+                    let added = indexes::check(&state, &shadow, collection, key, &draft.doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
                     planned.push((
                         collection.clone(),
                         key.clone(),
                         collection_type,
-                        Effect::Put { doc },
+                        Effect::Put(draft),
                     ));
                 }
                 BatchOp::Upsert { collection, doc } => {
@@ -227,31 +219,26 @@ impl NativeBackend {
                     let collection_type = collection_type(collection, CollectionType::Document);
                     let key = document_key(doc);
                     let existing = if key_exists(&state, &planned, &latest, collection, &key) {
-                        base_doc(&state, &planned, &latest, collection, &key)?
+                        base(&state, &planned, &latest, collection, &key)?
                     } else {
                         None
                     };
-                    let (removed, doc) = match existing {
-                        Some(mut current) => {
-                            let removed = indexes::entries_of(&state, collection, &current);
-                            merge_json(&mut current, doc.clone());
-                            let doc = stamp_changed(collection, &key, collection_type, current)?;
-                            (removed, doc)
+                    let (removed, draft) = match existing {
+                        Some(current) => {
+                            let removed = indexes::entries_of(&state, collection, &current.doc);
+                            let merged = current.merged(doc.clone());
+                            let draft = stamp_changed(collection, &key, collection_type, merged)?;
+                            (removed, draft)
                         }
                         None => {
                             let doc = stamp_new(collection, &key, collection_type, doc.clone())?;
-                            (Vec::new(), doc)
+                            (Vec::new(), Draft::given(doc))
                         }
                     };
-                    let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+                    let added = indexes::check(&state, &shadow, collection, &key, &draft.doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, &key, &removed, &added);
                     deltas.push((removed, added));
-                    planned.push((
-                        collection.clone(),
-                        key,
-                        collection_type,
-                        Effect::Put { doc },
-                    ));
+                    planned.push((collection.clone(), key, collection_type, Effect::Put(draft)));
                 }
                 BatchOp::PutEdge { collection, doc } => {
                     let edge = CollectionType::Edge;
@@ -265,13 +252,14 @@ impl NativeBackend {
                     }
                     let key = document_key(doc);
                     let doc = stamp_new(collection, &key, edge, doc.clone())?;
-                    let removed = base_doc(&state, &planned, &latest, collection, &key)?
-                        .map(|old| indexes::entries_of(&state, collection, &old))
+                    let removed = base(&state, &planned, &latest, collection, &key)?
+                        .map(|old| indexes::entries_of(&state, collection, &old.doc))
                         .unwrap_or_default();
                     let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, &key, &removed, &added);
                     deltas.push((removed, added));
-                    planned.push((collection.clone(), key, edge, Effect::Put { doc }));
+                    let put = Effect::Put(Draft::given(doc));
+                    planned.push((collection.clone(), key, edge, put));
                 }
                 BatchOp::Delete { collection, key } => {
                     let collection_type = collection_type(collection, CollectionType::Document);
@@ -281,8 +269,8 @@ impl NativeBackend {
                             key: key.clone(),
                         });
                     }
-                    let removed = base_doc(&state, &planned, &latest, collection, key)?
-                        .map(|old| indexes::entries_of(&state, collection, &old))
+                    let removed = base(&state, &planned, &latest, collection, key)?
+                        .map(|old| indexes::entries_of(&state, collection, &old.doc))
                         .unwrap_or_default();
                     indexes::shadow_write(
                         &mut shadow,
@@ -320,11 +308,7 @@ impl NativeBackend {
             planned
                 .iter()
                 .map(|(collection, key, _, effect)| match effect {
-                    Effect::Put { doc } => StoreOp::PutDocument {
-                        collection,
-                        key,
-                        doc,
-                    },
+                    Effect::Put(draft) => draft.put(collection, key),
                     Effect::Delete => StoreOp::DeleteDocument { collection, key },
                 }),
         );
@@ -349,9 +333,9 @@ impl NativeBackend {
             self.triples_invalidate(collection_name);
             indexes::apply(&mut state, collection_name, key, removed, added);
             match effect {
-                Effect::Put { doc } => {
+                Effect::Put(draft) => {
                     let stored = if self.paged() {
-                        let stored = self.without_vector(doc.clone());
+                        let stored = draft.clone().into_read();
                         state
                             .keys
                             .entry(collection_name.clone())
@@ -362,7 +346,7 @@ impl NativeBackend {
                     } else {
                         collection_mut(&mut state, collection_name, *collection_type);
                         state
-                            .put_resident(collection_name, key, doc.clone(), self.keeps_vectors())
+                            .put_draft(collection_name, key, draft.clone(), self.keeps_vectors())
                             .clone()
                     };
                     results.push(stored);

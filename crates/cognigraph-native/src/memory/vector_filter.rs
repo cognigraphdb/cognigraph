@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::NativeBackend;
 use super::candidates::Candidates;
-use super::helpers::cosine_from_values;
+use super::helpers::cosine_in_range;
 use super::paged_read::PagedRead;
 use crate::metrics::FILTER_WALKS;
 use crate::row_form::Form;
@@ -180,32 +180,39 @@ impl NativeBackend {
         Ok(best_of(&*all_that_pass()?))
     }
 
-    /// The exact score of a candidate and its document as a read returns it,
-    /// both from the one stored row, if it reaches the threshold.
-    pub(super) fn ranked(
+    /// The hits among `candidates`: they are ranked by their stored vectors,
+    /// and only the documents of the best are read. One that cannot be read
+    /// fails the search.
+    pub(super) fn best_of_candidates(
         &self,
-        row: Value,
+        collection_name: &str,
+        read: &PagedRead<'_>,
+        candidates: Vec<String>,
         query_vector: &[f64],
         opts: &VectorSearchOpts,
-    ) -> Option<(f64, Value)> {
-        let score = cosine_from_values(query_vector, row.get("embedding")?.as_array()?)?;
-        if opts.threshold.is_some_and(|least| score < least) {
-            return None;
+    ) -> Result<Vec<SearchHit>> {
+        let mut scored = Vec::new();
+        for key in candidates {
+            let vector = read.vector(collection_name, &key)?;
+            let numbers = vector.as_ref().and_then(|vector| vector.numbers());
+            let score = numbers.and_then(|numbers| cosine_in_range(query_vector, &numbers));
+            let enough = |score: &f64| opts.threshold.is_none_or(|least| *score >= least);
+            scored.extend(score.filter(enough).map(|score| (score, key)));
         }
-        Some((score, self.without_vector(row)))
+        // Equal scores keep the order of the candidates.
+        scored.sort_by(|a, b| score_descending(a.0, b.0));
+        scored.truncate(opts.limit);
+        let mut hits = Vec::new();
+        for (score, key) in scored {
+            let row = read.snapshot().read_document(collection_name, &key)?;
+            hits.extend(row.map(|(document, _)| SearchHit {
+                document,
+                score,
+                source: Some("native".into()),
+            }));
+        }
+        Ok(hits)
     }
-}
-
-/// The best `limit` of the ranked candidates; equal scores keep their order.
-pub(super) fn best_hits(mut scored: Vec<(f64, Value)>, limit: usize) -> Vec<SearchHit> {
-    scored.sort_by(|a, b| score_descending(a.0, b.0));
-    scored.truncate(limit);
-    let hit = |(score, document)| SearchHit {
-        document,
-        score,
-        source: Some("native".into()),
-    };
-    scored.into_iter().map(hit).collect()
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use tracing::debug;
 use uuid::Uuid;
 
 use crate::storage::StoreOp;
+use crate::storage_rows::VectorWrite;
 
 use super::adjacency::AdjacencyIndex;
 use super::indexed_read::Row;
@@ -61,6 +62,7 @@ impl NativeBackend {
                         collection: collection_name,
                         key: &key,
                         doc: &edge,
+                        vector: VectorWrite::Given,
                     },
                 ],
             )?;
@@ -98,6 +100,7 @@ impl NativeBackend {
                     collection: collection_name,
                     key: &key,
                     doc: &edge,
+                    vector: VectorWrite::Given,
                 },
             ],
         )?;
@@ -149,6 +152,7 @@ impl NativeBackend {
                         collection: collection_name,
                         key: &key,
                         doc: &edge,
+                        vector: VectorWrite::Given,
                     },
                 ],
             )?;
@@ -186,6 +190,7 @@ impl NativeBackend {
                     collection: collection_name,
                     key: &key,
                     doc: &edge,
+                    vector: VectorWrite::Given,
                 },
             ],
         )?;
@@ -213,8 +218,8 @@ impl NativeBackend {
             return Ok((Vec::new(), added));
         }
         let removed = self
-            .stored_document(state, collection_name, key)?
-            .map(|old| indexes::entries_of(state, collection_name, &old))
+            .draft_of(state, collection_name, key)?
+            .map(|old| indexes::entries_of(state, collection_name, &old.doc))
             .unwrap_or_default();
         Ok((removed, added))
     }

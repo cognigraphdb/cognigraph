@@ -1,3 +1,4 @@
+use crate::storage_rows::VectorWrite;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -104,6 +105,7 @@ fn a_collection_the_catalog_does_not_name_is_still_dropped() {
                     collection: "loose",
                     key: "k",
                     doc: &json!({"_key": "k"}),
+                    vector: VectorWrite::Given,
                 }])
                 .unwrap();
         }

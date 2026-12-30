@@ -165,9 +165,9 @@ pub(super) fn cosine(query: &[f64], values: &[f64]) -> Option<f64> {
     Some(dot / (query_norm * doc_norm))
 }
 
-/// Exact score from the stored JSON, including the range check on this
-/// revision of the embedding, without allocating a vector for each hit.
-pub(super) fn cosine_from_values(query: &[f64], values: &[Value]) -> Option<f64> {
+/// Exact score of a stored vector, including the range check on this revision
+/// of it.
+pub(super) fn cosine_in_range(query: &[f64], values: &[f64]) -> Option<f64> {
     if query.is_empty() || query.len() != values.len() {
         return None;
     }
@@ -175,7 +175,6 @@ pub(super) fn cosine_from_values(query: &[f64], values: &[Value]) -> Option<f64>
     let mut doc_norm = 0.0;
     let mut largest = 0.0_f64;
     for (q, v) in query.iter().zip(values) {
-        let v = v.as_f64()?;
         largest = largest.max(v.abs());
         dot += q * v;
         doc_norm += v * v;

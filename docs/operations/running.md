@@ -186,7 +186,9 @@ both editions.
   `database: disconnected`; the cause is logged, not returned. Use the latter
   for platform readiness probes. In multi-tenant mode it checks the control
   store (without authentication, that the data directory exists) and opens no
-  tenant store; it is not a check of every tenant store.
+  tenant store; it is not a check of every tenant store. While a new version
+  [moves a store to its format](recovery.md#upgrading-to-2190-the-store-is-rewritten),
+  `/health` answers with the status `upgrading` and everything else with 503.
 - `GET /health/jobs` and `GET /health/promotions` — generic subsystem
   readiness (Enterprise only); they name no tenant and return no error text.
   Detailed tenant-local diagnostics stay behind Admin endpoints and in the log.

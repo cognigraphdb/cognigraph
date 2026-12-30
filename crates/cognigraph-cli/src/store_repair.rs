@@ -1,17 +1,18 @@
-//! Offline `store` commands for a store that holds a document row the JSON
+//! Offline `store` commands. For a store that holds a document row the JSON
 //! parser cannot read: list such rows and the rows that share a value under
 //! a unique index, write one row's stored text to a new file, or write a new
-//! store without one unreadable row. No server is involved, no row of the
-//! source store is written, and a store another process holds open is
-//! refused. New files never replace a file: the exported row is created
+//! store without one unreadable row; no row of the source store is written.
+//! For a store of an earlier format: move it to the current one, as the next
+//! server would. No server is involved, and a store another process holds
+//! open is refused. New files never replace a file: the exported row is created
 //! owner-only, and the new store gets the source store's mode.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use cognigraph_native::UniqueConflict;
 use cognigraph_native::repair::{OfflineStore, UnreadableRow};
+use cognigraph_native::{STORE_FORMAT, UniqueConflict, earlier_format, upgrade_store};
 
 use crate::arangodump::publish::{self, Publication, Staging, link_new};
 
@@ -37,6 +38,9 @@ pub enum StoreCommand {
         collection: String,
         key: String,
         output: String,
+    },
+    Upgrade {
+        store: String,
     },
 }
 
@@ -67,6 +71,7 @@ pub(crate) fn run(command: &StoreCommand) -> i32 {
             key,
             output,
         } => remove_row(Path::new(store), collection, key, Path::new(output)),
+        StoreCommand::Upgrade { store } => upgrade(Path::new(store)).map(|()| 0),
     };
     match result {
         Ok(code) => code,
@@ -231,6 +236,47 @@ fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Resul
         store.display()
     );
     Ok(0)
+}
+
+fn upgrade(store: &Path) -> Result<(), Stop> {
+    // Says why a store cannot be opened, and recovers it if it has to be.
+    drop(open(store)?);
+    let shown = store.display();
+    if let Some(version) = earlier_format(store).map_err(failed)? {
+        diagnostic!("moving {shown} from format {version} to {STORE_FORMAT}");
+    }
+    let before = fs::metadata(store).map_err(failed)?;
+    match upgrade_store(store).map_err(failed)? {
+        Some(version) => {
+            diagnostic!("{shown} had format {version} and has format {STORE_FORMAT} now")
+        }
+        None => diagnostic!("{shown} has format {STORE_FORMAT} already"),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let of = |file: fs::Metadata| [file.uid(), file.gid(), file.mode() & 0o777];
+        let after = fs::metadata(store).map_err(failed)?;
+        if let Some(warning) = owner_warning(of(before), of(after)) {
+            diagnostic!("{warning}");
+        }
+    }
+    Ok(())
+}
+
+/// What to tell of a store whose new file could not have the owner, the group
+/// and the permissions of the old one, which come in this order.
+#[cfg(unix)]
+fn owner_warning(before: [u32; 3], after: [u32; 3]) -> Option<String> {
+    let shown =
+        |[user, group, mode]: [u32; 3]| format!("user {user}, group {group}, mode {mode:o}");
+    (before != after).then(|| {
+        format!(
+            "the file had {} and has {} now; make sure that the server can still use it",
+            shown(before),
+            shown(after)
+        )
+    })
 }
 
 fn refuse_existing(path: &Path) -> Result<(), Stop> {
