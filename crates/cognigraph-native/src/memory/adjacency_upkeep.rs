@@ -82,6 +82,7 @@ impl NativeBackend {
                     collection,
                     key,
                     doc,
+                    ..
                 } if kept.contains_key(*collection) => (*collection, EdgeChange::put(key, doc)),
                 StoreOp::DeleteDocument { collection, key } => {
                     (*collection, EdgeChange::delete(key))

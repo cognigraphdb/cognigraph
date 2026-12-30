@@ -21,12 +21,16 @@ use crate::metrics::FILTER_REUSES;
 const LONGEST_FILTER: usize = 4096;
 /// What the sets of a small file may take, in bytes: some thousand filters.
 const LEAST_SHARE: usize = 1024 * 1024;
-/// For how many filters the rows judged without a set are counted.
+/// For how many filters the work done without a set is counted.
 const COUNTED_FILTERS: usize = 1024;
 /// How many written rows are judged in the time that one of the nearest takes,
 /// which a scan has to find first and which lies anywhere in the store: three
 /// to eight were measured.
 const WRITTEN_FOR_ONE_NEAR: usize = 4;
+/// How many numbers of vectors are scanned in the time that one row is judged
+/// by its key, on four to ten processors. A vector counts as 500 more than it
+/// has, for what is done once for each.
+const SCANNED_FOR_ONE_JUDGED: usize = 125_000;
 
 /// The rows that pass one filter, as a view has them.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,15 +54,41 @@ struct Kept {
     sets: LruCache<String, (Arc<FilterSet>, usize)>,
     bytes: usize,
     most: usize,
-    /// By the hash of a filter, how many rows searches have judged because they
-    /// did not use a set. Two filters that share a hash share the count, which
-    /// only makes a walk for one of them come early.
-    judged: LruCache<u64, usize>,
+    /// By the hash of a filter, what searches did because they did not use a
+    /// set. Two filters that share a hash share it, which only makes a walk for
+    /// one of them come early, or a search look farther than it has to.
+    near: LruCache<u64, Near>,
+}
+
+/// What searches with one filter did among the nearest rows.
+#[derive(Debug, Clone, Copy, Default)]
+struct Near {
+    /// Rows judged and scans made since the last walk.
+    judged: usize,
+    scans: usize,
+    /// The last of those searches.
+    last: Nearest,
+}
+
+/// What one search did to find rows that pass among the nearest.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Nearest {
+    pub(crate) judged: usize,
+    /// How many of those passed.
+    pub(crate) passed: usize,
+    pub(crate) scans: usize,
+}
+
+impl Nearest {
+    /// Among how many of the nearest rows `take` that pass are to be expected.
+    pub(crate) fn reach(&self, take: usize) -> usize {
+        take.saturating_mul(self.judged) / self.passed.max(1)
+    }
 }
 
 impl Kept {
-    fn judged(&self, filter: &str) -> usize {
-        self.judged.peek(&hash(filter)).copied().unwrap_or(0)
+    fn near(&self, filter: &str) -> Near {
+        self.near.peek(&hash(filter)).copied().unwrap_or_default()
     }
 }
 
@@ -74,7 +104,7 @@ impl FilterSets {
                 sets: LruCache::unbounded(),
                 bytes: 0,
                 most: rows.saturating_mul(16).max(LEAST_SHARE),
-                judged: LruCache::unbounded(),
+                near: LruCache::unbounded(),
             }),
             searches: BuildGates::default(),
         }
@@ -100,7 +130,7 @@ impl FilterSets {
             Some((_, size)) => kept.bytes -= *size,
             None => {}
         }
-        kept.judged.pop(&hash(filter));
+        kept.near.pop(&hash(filter));
         kept.sets.put(filter.to_string(), (set.clone(), size));
         kept.bytes += size;
         while kept.bytes > kept.most {
@@ -167,7 +197,7 @@ impl SidecarView {
     fn nearest_are_less(&self, name: &str, known: &FilterSet, take: usize) -> bool {
         let passing = known.rows.len() + known.written.len();
         let nearest = take.saturating_mul(self.vectors()) / passing.max(1);
-        let judged = self.file.filter_sets.kept().judged(name);
+        let judged = self.file.filter_sets.kept().near(name).judged;
         let near = nearest.saturating_add(judged);
         let least = near.saturating_mul(WRITTEN_FOR_ONE_NEAR);
         // The rows are counted only when there were that many writes.
@@ -251,27 +281,47 @@ impl SidecarView {
         Ok(set)
     }
 
-    /// Notes that a search with the filter named `name` found enough among the
-    /// nearest rows, of which it judged `rows`.
-    pub(crate) fn judged(&self, name: &str, rows: usize) {
+    /// Notes what a search with the filter named `name` did that found enough
+    /// among the nearest rows.
+    pub(crate) fn found_near(&self, name: &str, search: Nearest) {
         let mut kept = self.file.filter_sets.kept();
-        *kept.judged.get_or_insert_mut(hash(name), || 0) += rows;
-        if kept.judged.len() > COUNTED_FILTERS {
-            kept.judged.pop_lru();
+        let near = kept.near.get_or_insert_mut(hash(name), Near::default);
+        near.judged += search.judged;
+        near.scans += search.scans;
+        near.last = search;
+        if kept.near.len() > COUNTED_FILTERS {
+            kept.near.pop_lru();
         }
     }
 
-    /// Whether the rows noted for the filter come to what a walk over
+    /// Among how many of the nearest rows the last search with the filter
+    /// would have found `take` that pass, if one is noted.
+    pub(crate) fn last_reach(&self, name: &str, take: usize) -> Option<usize> {
+        let mut kept = self.file.filter_sets.kept();
+        let near = kept.near.get(&hash(name))?;
+        Some(near.last.reach(take))
+    }
+
+    /// Whether what is noted for the filter comes to what a walk over
     /// `documents` costs. To judge a row by its key takes about as long as two
     /// rows of a walk, so half of them do. One search is told so and makes the
     /// walk.
     pub(crate) fn walk_pays(&self, name: &str, documents: usize) -> bool {
         let mut kept = self.file.filter_sets.kept();
-        let pays = kept.judged(name) >= (documents / 2).max(1);
+        let Some(near) = kept.near.get_mut(&hash(name)) else {
+            return false;
+        };
+        let scanned = near.scans.saturating_mul(self.scan_in_judged_rows());
+        let pays = near.judged.saturating_add(scanned) >= (documents / 2).max(1);
         if pays {
-            kept.judged.pop(&hash(name));
+            (near.judged, near.scans) = (0, 0);
         }
         pays
+    }
+
+    /// How many rows are judged in the time that one scan of all vectors takes.
+    fn scan_in_judged_rows(&self) -> usize {
+        self.vectors().saturating_mul(self.file.dim + 500) / SCANNED_FOR_ONE_JUDGED
     }
 
     /// The rows of this view that pass a filter: those another search found, or

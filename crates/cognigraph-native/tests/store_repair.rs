@@ -291,3 +291,31 @@ async fn a_store_left_by_a_killed_server_is_recovered_then_repaired() {
     let clean = OfflineStore::open(&path).unwrap();
     assert!(!clean.recovered());
 }
+
+#[tokio::test]
+async fn the_collections_that_have_documents_are_told_without_a_server() {
+    let dir = TempDir::new();
+    let path = dir.0.join("data.redb");
+    let backend = NativeBackend::open(&path).unwrap();
+    // Names that start alike, and one that sorts between the rows of another.
+    for name in ["a", "ab", "a\u{1}", "a\u{1}b", "b", "ż"] {
+        for n in 0..3 {
+            let doc = json!({"_key": format!("k{n}"), "embedding": [n]});
+            backend.create_document(name, doc).await.unwrap();
+        }
+    }
+    backend
+        .ensure_collection("empty", CollectionType::Document)
+        .await
+        .unwrap();
+    drop(backend);
+    let store = OfflineStore::open(&path).unwrap();
+    let names = store.collections_with_documents().unwrap();
+    assert_eq!(names, ["a", "a\u{1}", "a\u{1}b", "ab", "b", "ż"]);
+    drop(store);
+
+    let other = dir.0.join("other.redb");
+    drop(Database::create(&other).unwrap());
+    let store = OfflineStore::open(&other).unwrap();
+    assert!(store.collections_with_documents().unwrap().is_empty());
+}

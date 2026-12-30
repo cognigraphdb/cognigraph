@@ -1,6 +1,7 @@
 //! Depth accounting and how an already unreadable row is reported.
 
 use super::*;
+use crate::storage_rows::VectorWrite;
 
 /// Built by moving, not with `json!`: the macro serializes an interpolated
 /// value, which recurses and would overflow at the depths used here.
@@ -90,11 +91,13 @@ fn an_unreadable_stored_row_is_named_in_the_error() {
                 collection: "deep",
                 key: "ok",
                 doc: &readable,
+                vector: VectorWrite::Given,
             },
             StoreOp::PutDocument {
                 collection: "deep",
                 key: "too-deep",
                 doc: &unreadable,
+                vector: VectorWrite::Given,
             },
         ])
         .unwrap();

@@ -9,6 +9,7 @@ use cognigraph_core::{CogniGraphError, CollectionType, IndexDef, Result};
 use serde_json::Value;
 
 use crate::storage::StoreOp;
+use crate::storage_rows::VectorWrite;
 
 use super::helpers::collection_mut;
 use super::{NativeBackend, NativeState, indexes};
@@ -114,6 +115,7 @@ impl NativeBackend {
                     collection,
                     key,
                     doc,
+                    vector: VectorWrite::Given,
                 });
                 ops.extend(indexes::ops(collection, key, removed, added));
             }
@@ -224,10 +226,9 @@ impl NativeBackend {
         let mut deltas = Vec::new();
         for planned in plan {
             for (key, doc) in &planned.documents {
-                let previous = self.stored_document(state, planned.name, key)?;
+                let previous = self.draft_of(state, planned.name, key)?;
                 let removed = previous
-                    .as_ref()
-                    .map(|old| indexes::entries_of(state, planned.name, old))
+                    .map(|old| indexes::entries_of(state, planned.name, &old.doc))
                     .unwrap_or_default();
                 let added = indexes::check(state, &shadow, planned.name, key, doc)?;
                 indexes::shadow_write(&mut shadow, state, planned.name, key, &removed, &added);
@@ -278,7 +279,7 @@ fn plan_collection<'a>(
             tracing::warn!(
                 collection = name,
                 index = indexes::index_name(&def),
-                "snapshot index reads `_vector`, which is derived on reads and never stored;                  it is skipped"
+                "snapshot index reads `_vector`, which is a read marker and no field of a document; it is skipped"
             );
             continue;
         }

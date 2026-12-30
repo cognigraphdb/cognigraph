@@ -73,6 +73,28 @@ pub enum Shutdown {
     DeadlinePassed,
 }
 
+/// Resolves when the process is told to stop. A signal that comes after this
+/// call and before the first poll counts too.
+pub fn stop_signal() -> impl Future<Output = ()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let listen = |kind| signal(kind).expect("failed to install a signal handler");
+        let mut interrupt = listen(SignalKind::interrupt());
+        let mut terminate = listen(SignalKind::terminate());
+        async move {
+            tokio::select! {
+                _ = interrupt.recv() => {},
+                _ = terminate.recv() => {},
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    async {
+        tokio::signal::ctrl_c().await.ok();
+    }
+}
+
 /// Serve `app` on `listener` until `signal` resolves, then drain
 /// connections and run `drain` concurrently, bounded by the shutdown
 /// deadline.
@@ -154,7 +176,6 @@ where
         });
     }
     drop(listener);
-    tracing::info!("shutdown signal received, draining connections and checkpointing jobs");
 
     let both = async {
         tokio::join!(graceful.shutdown(), drain());

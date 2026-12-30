@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{SidecarEntry, SidecarView, VectorSidecar};
-use super::{COUNTED_FILTERS, FilterSet, FilterSets, LEAST_SHARE, LONGEST_FILTER, set_name};
+use super::{
+    COUNTED_FILTERS, FilterSet, FilterSets, LEAST_SHARE, LONGEST_FILTER, Nearest, set_name,
+};
 
 fn set(rows: u32, writes: u64) -> Arc<FilterSet> {
     Arc::new(FilterSet {
@@ -252,23 +254,87 @@ fn a_large_set_is_scanned_like_the_whole_file() {
 fn a_walk_pays_when_half_as_many_rows_were_judged() {
     let (_dir, sidecar) = sidecar();
     let view = sidecar.view().unwrap();
+    let judged = |name: &str, judged| {
+        let search = Nearest {
+            judged,
+            passed: 1,
+            scans: 1,
+        };
+        view.found_near(name, search);
+    };
     assert!(!view.walk_pays("filter", 7));
-    view.judged("filter", 2);
-    view.judged("another", 2);
+    judged("filter", 2);
+    judged("another", 2);
     assert!(!view.walk_pays("filter", 7));
-    view.judged("filter", 1);
+    judged("filter", 1);
     assert!(view.walk_pays("filter", 7));
     // The others go on without it while one search makes the walk.
     assert!(!view.walk_pays("filter", 7));
     assert!(!view.walk_pays("another", 7));
     // What is counted has a bound; the filters unused for longest go first.
     for i in 0..COUNTED_FILTERS {
-        view.judged(&format!("filter {i}"), 3);
+        judged(&format!("filter {i}"), 3);
     }
-    assert_eq!(sidecar.filter_sets.kept().judged.len(), COUNTED_FILTERS);
-    view.judged("another", 2);
+    assert_eq!(sidecar.filter_sets.kept().near.len(), COUNTED_FILTERS);
+    judged("another", 2);
     assert!(!view.walk_pays("another", 7));
     assert!(view.walk_pays("filter 9", 7));
+}
+
+/// A scan counts for the walk by the vectors it looks at and by their length.
+#[test]
+fn scans_count_like_the_rows_judged_in_their_time() {
+    let dir = std::env::temp_dir().join(format!("cg-filter-sets-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir(dir);
+    // 1,000 vectors of 750 numbers: a scan is as much as ten rows.
+    let entry = |i: u32| SidecarEntry::new(format!("k{i:04}"), &[1.0; 750], None);
+    let path = dir.0.join("data.vectors");
+    let rows = (0..1_000).map(entry).collect();
+    let sidecar = VectorSidecar::build(&path, Uuid::new_v4(), 750, rows, Vec::new()).unwrap();
+    let view = Arc::new(sidecar).view().unwrap();
+    let search = Nearest {
+        judged: 32,
+        passed: 32,
+        scans: 2,
+    };
+    // 52 a search, and 500 are half of the documents. All of it counts once.
+    for _ in 0..3 {
+        for _ in 0..9 {
+            view.found_near("filter", search);
+            assert!(!view.walk_pays("filter", 1_000));
+        }
+        view.found_near("filter", search);
+        assert!(view.walk_pays("filter", 1_000));
+    }
+}
+
+/// The next search looks as far as the last one had to, for as many as it
+/// needs itself.
+#[test]
+fn a_search_is_told_how_far_the_last_one_looked() {
+    let (_dir, sidecar) = sidecar();
+    let view = sidecar.view().unwrap();
+    assert_eq!(view.last_reach("filter", 32), None);
+    let search = |judged, passed| Nearest {
+        judged,
+        passed,
+        scans: 1,
+    };
+    view.found_near("filter", search(5_000, 32));
+    view.found_near("filter", search(320, 32));
+    assert_eq!(view.last_reach("filter", 32), Some(320));
+    assert_eq!(view.last_reach("filter", 80), Some(800));
+    assert_eq!(view.last_reach("another", 32), None);
+    // Also while one of them makes the walk.
+    assert!(view.walk_pays("filter", 7));
+    assert_eq!(view.last_reach("filter", 32), Some(320));
+    // None passed, so one may be the next.
+    view.found_near("filter", search(100, 0));
+    assert_eq!(view.last_reach("filter", 32), Some(3_200));
+    // What a walk found is used from then on.
+    view.passing(Some("filter"), no_one, |_| Ok(())).unwrap();
+    assert_eq!(view.last_reach("filter", 32), None);
 }
 
 #[test]

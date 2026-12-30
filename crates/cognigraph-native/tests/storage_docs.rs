@@ -25,7 +25,7 @@ fn schema_version() -> u32 {
     let storage = read("crates/cognigraph-native/src/storage.rs");
     let line = storage
         .lines()
-        .find_map(|line| line.strip_prefix("const SCHEMA_VERSION: u32 = "))
+        .find_map(|line| line.strip_prefix("pub(crate) const SCHEMA_VERSION: u32 = "))
         .expect("SCHEMA_VERSION constant");
     line.trim_end_matches(';')
         .parse()

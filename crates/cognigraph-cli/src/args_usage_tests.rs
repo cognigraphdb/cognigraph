@@ -22,6 +22,7 @@ pub(super) fn samples() -> Vec<(usize, Vec<String>)> {
         (2, "store check s.redb"),
         (2, "store export-row s.redb c k --out f.json"),
         (2, "store remove-row s.redb c k --output n.redb"),
+        (2, "store upgrade s.redb"),
         (1, "export --out f.json"),
         (1, "import f.json --part-bytes 67108864"),
         (

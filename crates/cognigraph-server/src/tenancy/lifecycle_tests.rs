@@ -195,6 +195,10 @@ impl Fixture {
 async fn retirement_moves_the_database_after_its_derivatives() {
     let fx = fixture("order").await;
     fx.populated("acme").await;
+    // It holds the tenant's documents too.
+    let dir = fx.registry.data_dir().unwrap();
+    std::fs::write(dir.join("acme.redb.upgrade"), "left by a stopped move").unwrap();
+    assert!(fx.live_files("acme").contains(&"acme.redb.upgrade".into()));
     assert!(
         fx.live_files("acme").len() >= 3,
         "{:?}",
@@ -351,6 +355,19 @@ async fn creating_a_name_with_leftover_files_needs_explicit_adoption() {
     let adopted = fx.create("acme", true).await.unwrap();
     assert_eq!(adopted["name"], "acme");
     assert!(fx.holds_old_document("acme").await);
+}
+
+/// Its first request would have to wait for the move, and all others with it.
+#[tokio::test]
+async fn a_database_of_an_earlier_format_is_not_adopted() {
+    let fx = fixture("adopt-earlier").await;
+    let path = fx.dir.join("acme.redb");
+    crate::upgrading::tests::earlier_store(&path);
+    let error = fx.create("acme", true).await.unwrap_err().to_string();
+    assert!(error.contains("format 3"), "{error}");
+    assert!(fx.auth().get_tenant("acme").await.unwrap().is_none());
+    cognigraph_native::upgrade_store(&path).unwrap();
+    fx.create("acme", true).await.unwrap();
 }
 
 #[tokio::test]

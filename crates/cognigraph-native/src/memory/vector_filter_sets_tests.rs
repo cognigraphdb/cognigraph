@@ -6,7 +6,7 @@
 //! same writes and judges every document in every search.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cognigraph_core::{
     BatchOp, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp,
@@ -147,15 +147,22 @@ impl Pair {
         }
     }
 
-    /// The rows that `work` reads one by one, and its walks.
-    pub(super) fn reads(&self, work: impl FnOnce()) -> (u64, u64) {
+    /// The documents and the vectors that `work` reads one by one, and its
+    /// walks.
+    pub(super) fn reads(&self, work: impl FnOnce()) -> (u64, u64, u64) {
         let store = self.paged.require_store().unwrap();
-        let before = (store.row_reads.load(Ordering::SeqCst), walks(&self.paged));
+        let count = || {
+            let read = |reads: &AtomicU64| reads.load(Ordering::SeqCst);
+            (
+                read(&store.row_reads),
+                read(&store.vector_reads),
+                walks(&self.paged),
+            )
+        };
+        let before = count();
         work();
-        (
-            store.row_reads.load(Ordering::SeqCst) - before.0,
-            walks(&self.paged) - before.1,
-        )
+        let after = count();
+        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
     }
 }
 
@@ -173,7 +180,7 @@ async fn a_repeated_filter_walks_the_collection_once() {
             field(&["n"], PredicateOp::Gt, json!(200)),
         ],
     ] {
-        let (_, walks) = pair.reads(|| pair.check(&filter, "nothing"));
+        let (_, _, walks) = pair.reads(|| pair.check(&filter, "nothing"));
         assert_eq!(walks, 1, "{filter:?}");
     }
     assert_eq!(pair.paged.sidecar_rebuild_count(), 1);
@@ -258,7 +265,7 @@ async fn a_new_file_starts_without_what_was_known_of_the_old_one() {
         |i| json!({"_key": format!("a{i:02}"), "group": i, "embedding": [1.0, i as f64 / 1e3]}),
     );
     pair.insert(first.collect());
-    let (_, walks) = pair.reads(|| pair.check(&filter, "70 rows before the others"));
+    let (_, _, walks) = pair.reads(|| pair.check(&filter, "70 rows before the others"));
     assert_eq!((walks, pair.paged.sidecar_rebuild_count()), (1, 2));
 }
 
@@ -375,7 +382,7 @@ async fn a_very_long_filter_is_answered_and_not_kept() {
     let list: Vec<usize> = (390..5_000).collect();
     let filter = vec![field(&["n"], PredicateOp::In, json!(list))];
     for walked in [1, 1] {
-        let (_, walks) = pair.reads(|| {
+        let (_, _, walks) = pair.reads(|| {
             let query = [1.0, 0.0];
             let [paged, memory] = pair.both().map(|backend| keys(backend, &query, &filter));
             assert_eq!(paged, memory);

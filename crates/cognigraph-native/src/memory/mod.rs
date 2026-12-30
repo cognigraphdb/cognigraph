@@ -17,6 +17,7 @@ mod commit_tests;
 mod derivative_tests;
 mod derived;
 mod documents;
+mod draft;
 #[cfg(test)]
 mod edge_collections_tests;
 mod edges;
@@ -104,6 +105,7 @@ use serde_json::{Map, Value, json};
 use crate::row_form::Form;
 use crate::sidecar::VectorSidecar;
 use crate::storage::{RedbStore, StoreOp};
+use crate::storage_rows::VectorWrite;
 
 use paged::DocCache;
 
@@ -193,6 +195,9 @@ pub struct NativeBackend {
     /// Tests: filtered listings answered by scanning the collection.
     #[cfg(test)]
     filtered_scans: AtomicU64,
+    /// Scans of all vectors for the nearest rows, some of which pass a filter.
+    #[cfg(test)]
+    nearest_scans: AtomicU64,
 }
 
 /// (from, to, relation_type) → edge key for one edge collection.
@@ -393,23 +398,16 @@ impl NativeBackend {
         let store = RedbStore::open_with_page_cache(path.as_ref(), page_cache_bytes)?;
         let (indexes, unique) = store.load_indexes()?;
         // The resident tree never holds a stored vector. Embedded mode keeps
-        // them packed beside the tree: each row is split as it is read, so a
-        // load never holds the whole tree with its vectors as JSON. Sidecar
-        // mode leaves them to the store and does not parse them.
+        // them packed beside the tree. Sidecar mode leaves them to the store
+        // and does not read them.
         let mut resident = NativeState::default();
         let (keys, collection_types) = if storage_mode == StorageMode::Paged {
             store.load_keys()?
         } else {
-            let collection_types = if vector_mode == VectorMode::Embedded {
-                store.load_each(Form::Stored, |collection, key, doc| {
-                    resident.put_resident(collection, key, doc, true);
-                })?
-            } else {
-                store.load_each(Form::Read, |collection, key, doc| {
-                    let docs = resident.collections.entry(collection.to_string());
-                    docs.or_default().insert(key.to_string(), doc);
-                })?
-            };
+            let embedded = vector_mode == VectorMode::Embedded;
+            let collection_types = store.load_each(embedded, |collection, key, doc, vector| {
+                resident.put_split(collection, key, doc, vector);
+            })?;
             for name in collection_types.keys() {
                 resident.collections.entry(name.clone()).or_default();
             }
@@ -446,6 +444,8 @@ impl NativeBackend {
             last_commit_wrote_catalog: Default::default(),
             #[cfg(test)]
             filtered_scans: Default::default(),
+            #[cfg(test)]
+            nearest_scans: Default::default(),
             store: Some(std::sync::Arc::new(store)),
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),
@@ -519,8 +519,8 @@ impl NativeBackend {
 
     /// The snapshot as chunks of JSON text. With a store (resident, sidecar
     /// or paged) they are read from one redb read transaction, taking no
-    /// state lock and copying stored document text as it is; in-memory, the
-    /// snapshot is built under the state lock and written out one document
+    /// state lock, and one document at a time gets its vector back; in-memory,
+    /// the snapshot is built under the state lock and written out one document
     /// at a time.
     pub fn export_chunks(
         &self,
@@ -631,7 +631,7 @@ impl NativeBackend {
         }
     }
 
-    /// The document as currently stored, for index bookkeeping on overwrite.
+    /// The whole document as it is stored.
     fn stored_document(
         &self,
         state: &NativeState,
@@ -676,10 +676,16 @@ impl NativeBackend {
                     collection,
                     key,
                     doc,
+                    vector,
                 } => {
+                    let marked = doc.get(vectors::MARKER).is_some();
                     debug_assert!(
-                        doc.get(vectors::MARKER).is_none(),
-                        "the read-only vector marker reached storage: {collection}/{key}"
+                        !marked || *vector == VectorWrite::Kept,
+                        "a caller's vector marker reached storage: {collection}/{key}"
+                    );
+                    debug_assert!(
+                        doc.get(vectors::EMBEDDING).is_none() || *vector == VectorWrite::Given,
+                        "a vector would be stored in its document: {collection}/{key}"
                     );
                     crate::storage::check_name(key)?;
                     crate::storage::check_document_depth(collection, key, doc)?

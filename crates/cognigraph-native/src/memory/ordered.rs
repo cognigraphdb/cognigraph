@@ -189,7 +189,7 @@ impl<'a> Iterator for Descending<'a> {
 }
 
 /// Whether an index can be kept in order: not one over the vector, which
-/// reads leave out, nor one over its marker, which is never stored.
+/// reads leave out, nor one over its marker, which has no entries.
 pub(super) fn keeps_order(def: &IndexDef) -> bool {
     let vector = |field: &String| field.split('.').next() == Some(EMBEDDING);
     !reads_marker(def) && !def.fields.iter().any(vector)

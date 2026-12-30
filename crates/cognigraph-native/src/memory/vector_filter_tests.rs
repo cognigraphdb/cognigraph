@@ -79,13 +79,14 @@ async fn an_index_on_the_field_is_used_and_only_what_passes_is_ranked() {
 
     let store = backend.require_store().unwrap();
     let scans = backend.filtered_scans.load(Ordering::SeqCst);
-    let before = store.row_reads.load(Ordering::SeqCst);
+    let read = || [&store.row_reads, &store.vector_reads].map(|n| n.load(Ordering::SeqCst));
+    let before = read();
     let found = search(&opts(3, group())).await;
-    let reads = store.row_reads.load(Ordering::SeqCst) - before;
+    let after = read();
     assert_eq!(found, ["v039", "v079", "v119"]);
-    // Ten rows have the group: each is read once to be filtered and once to
-    // be ranked.
-    assert_eq!(reads, 20);
+    // Ten documents have the group: each is read to be filtered, and its
+    // vector to be ranked. The best three are read to be returned.
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [10 + 3, 10]);
     assert_eq!(backend.filtered_scans.load(Ordering::SeqCst), scans);
 
     // Without an index the collection is walked once, whatever passes.
@@ -111,10 +112,12 @@ async fn a_filter_that_many_pass_reads_only_the_nearest() {
     });
     backend.bulk_insert("vecs", more.collect()).unwrap();
     let store = backend.require_store().unwrap();
-    // The keys found, the rows read one by one and the walks.
+    // The keys found, the documents and the vectors read one by one and the
+    // walks.
     let search = async |opts: VectorSearchOpts| {
-        let (reads, walks) = (
+        let (reads, vectors, walks) = (
             store.row_reads.load(Ordering::SeqCst),
+            store.vector_reads.load(Ordering::SeqCst),
             backend.filtered_scans.load(Ordering::SeqCst),
         );
         let hits = backend.vector_search("vecs", &[1.0, 0.0], &opts).await;
@@ -122,35 +125,38 @@ async fn a_filter_that_many_pass_reads_only_the_nearest() {
         (
             hits.unwrap().iter().map(key).collect::<Vec<_>>(),
             store.row_reads.load(Ordering::SeqCst) - reads,
+            store.vector_reads.load(Ordering::SeqCst) - vectors,
             backend.filtered_scans.load(Ordering::SeqCst) - walks,
         )
     };
-    let (found, reads, walks) =
+    let (found, reads, vectors, walks) =
         search(opts(3, vec![field("group", PredicateOp::Ge, json!(20))])).await;
     assert_eq!(found, ["v020", "v021", "v022"]);
     // 32 candidates pass among the 72 nearest: 20 to 39 and 60 to 71. Each
-    // of those 72 is read to be judged, and the 32 to be ranked.
-    assert_eq!((reads, walks), (72 + 32, 0));
+    // of those 72 is read to be judged, the vectors of the 32 to be ranked
+    // and the best three to be returned.
+    assert_eq!((reads, vectors, walks), (72 + 3, 32, 0));
 
     // 5 of 40 pass, so the 32nd is the 277th nearest: found in the last step,
     // which ends at a quarter of the 1,200 documents.
-    let (found, reads, walks) =
+    let (found, reads, vectors, walks) =
         search(opts(3, vec![field("group", PredicateOp::Ge, json!(35))])).await;
     assert_eq!(found, ["v035", "v036", "v037"]);
-    assert_eq!((reads, walks), (277 + 32, 0));
+    assert_eq!((reads, vectors, walks), (277 + 3, 32, 0));
 
-    // None of the 300 nearest passes, so one walk finds the ten that do.
+    // None of the 128 nearest passes, so 32 are not to be expected among 300,
+    // and one walk finds the ten that do.
     let late = field("n", PredicateOp::Ge, json!(3 * DOCS - 10));
-    let (found, reads, walks) = search(opts(3, vec![late])).await;
-    assert_eq!((found.len(), walks), (3, 1));
-    assert!(reads <= 3 * DOCS as u64 / 4 + 32, "{reads} rows read");
+    let (found, reads, vectors, walks) = search(opts(3, vec![late])).await;
+    assert_eq!((found.len(), vectors, walks), (3, 10, 1));
+    assert_eq!(reads, 128 + 3);
 
     // With a model, its own vectors are all there is to judge.
     let few = VectorSearchOpts {
         model_name: Some("none".into()),
         ..opts(3, vec![field("n", PredicateOp::Ge, json!(0))])
     };
-    assert_eq!(search(few).await, (Vec::new(), 0, 0));
+    assert_eq!(search(few).await, (Vec::new(), 0, 0, 0));
     drop(backend);
     let _ = std::fs::remove_dir_all(&dir);
 }

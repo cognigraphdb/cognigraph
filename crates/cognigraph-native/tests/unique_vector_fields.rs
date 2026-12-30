@@ -4,7 +4,9 @@
 //! its stored form, as every write does; otherwise a unique constraint
 //! declared over an existing vector would miss it and admit a duplicate.
 
-use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, IndexDef, IndexType};
+use cognigraph_core::{
+    BatchOp, CogniGraphError, CollectionType, GraphBackend, IndexDef, IndexType,
+};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::{Value, json};
 
@@ -129,6 +131,61 @@ async fn a_constraint_declared_over_an_existing_vector_refuses_its_duplicate() {
             .await
             .unwrap();
         assert_eq!(keys(&backend).await, ["a", "d"], "{mode}");
+    }
+}
+
+/// A write that leaves the vector alone does not read it, unless an index is
+/// over it: the entry of the document must stay as it was.
+#[tokio::test]
+async fn a_write_of_another_field_leaves_the_constraint_as_it_was() {
+    for mode in MODES {
+        for write in ["update", "write back", "batch update", "batch write back"] {
+            let dir = TempDir::new();
+            let backend = open(&dir.0.join("store.redb"), mode);
+            with(&backend, &[json!({"_key": "a", "embedding": [1, 2]})]).await;
+            let index = embedding_index(true);
+            backend.ensure_index("items", &index).await.unwrap();
+
+            let mut read = backend.get_document("items", "a").await.unwrap().unwrap();
+            read["n"] = json!(1);
+            let (collection, key) = ("items".to_string(), "a".to_string());
+            match write {
+                "update" => {
+                    let patch = json!({"n": 1});
+                    backend.update_document("items", "a", patch).await.unwrap();
+                }
+                "write back" => {
+                    backend.replace_document("items", "a", read).await.unwrap();
+                }
+                _ => {
+                    let change = if write == "batch update" {
+                        let merge = json!({"n": 1});
+                        BatchOp::Update {
+                            collection,
+                            key,
+                            merge,
+                        }
+                    } else {
+                        BatchOp::Replace {
+                            collection,
+                            key,
+                            doc: read,
+                        }
+                    };
+                    backend.execute_batch(vec![change]).await.unwrap();
+                }
+            }
+            let after = backend.get_document("items", "a").await.unwrap().unwrap();
+            assert_eq!(after["n"], 1, "{mode}: {write}");
+            assert_eq!(after["_vector"]["dimension"], 2, "{mode}: {write}");
+
+            let twin = json!({"_key": "b", "embedding": [1, 2]});
+            let refused = backend.create_document("items", twin.clone()).await;
+            assert!(is_violation(&refused), "{mode}: {write}: {refused:?}");
+            backend.delete_document("items", "a").await.unwrap();
+            backend.create_document("items", twin).await.unwrap();
+            assert_eq!(keys(&backend).await, ["b"], "{mode}: {write}");
+        }
     }
 }
 

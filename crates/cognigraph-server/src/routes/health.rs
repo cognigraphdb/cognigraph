@@ -64,8 +64,13 @@ fn jobs_response(health: Result<(), String>) -> (StatusCode, Json<serde_json::Va
 }
 
 async fn health_check() -> Json<serde_json::Value> {
+    alive("ok")
+}
+
+/// The answer of a server that runs, whether or not it is ready.
+pub(crate) fn alive(status: &str) -> Json<serde_json::Value> {
     Json(serde_json::json!({
-        "status": "ok",
+        "status": status,
         "service": "cognigraph",
         "version": env!("CARGO_PKG_VERSION"),
         "edition": if cfg!(feature = "enterprise") { "enterprise" } else { "community" },

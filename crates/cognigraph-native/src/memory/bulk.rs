@@ -13,6 +13,7 @@ use cognigraph_core::{CogniGraphError, CollectionType, Result};
 use serde_json::{Value, json};
 
 use crate::storage::StoreOp;
+use crate::storage_rows::VectorWrite;
 
 use super::helpers::{collection_mut, shape_problem};
 use super::{NativeBackend, indexes};
@@ -171,6 +172,7 @@ impl NativeBackend {
                 collection,
                 key,
                 doc,
+                vector: VectorWrite::Given,
             })
             .collect();
         for (key, _, added) in &planned {

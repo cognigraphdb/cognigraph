@@ -1,4 +1,6 @@
 use super::escaped;
+#[cfg(unix)]
+use super::owner_warning;
 
 #[test]
 fn ordinary_names_are_written_as_they_are() {
@@ -38,4 +40,18 @@ fn other_control_characters_and_line_separators_are_escaped_by_code_point() {
         escaped(" ~\u{a0}\u{2027}\u{202a}", false),
         " ~\u{a0}\u{2027}\u{202a}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_that_changed_its_owner_or_its_permissions_is_told_of() {
+    assert_eq!(owner_warning([501, 20, 0o640], [501, 20, 0o640]), None);
+    for after in [[502, 20, 0o640], [501, 30, 0o640], [501, 20, 0o600]] {
+        let warning = owner_warning([501, 20, 0o640], after).unwrap();
+        assert!(
+            warning.contains("user 501, group 20, mode 640"),
+            "{warning}"
+        );
+        assert_ne!(owner_warning(after, [501, 20, 0o640]), None);
+    }
 }

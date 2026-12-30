@@ -273,6 +273,62 @@ fn check_repair(name: &str) {
     assert!(stderr(&again).contains("already exists"));
 }
 
+/// Gives a store the version of the format before the current one. It has no
+/// vectors, so its rows are the same in both.
+fn make_earlier(path: &Path) {
+    let db = Database::create(path).unwrap();
+    let txn = db.begin_write().unwrap();
+    {
+        let meta = TableDefinition::<&str, u32>::new("meta");
+        let mut meta = txn.open_table(meta).unwrap();
+        let current = meta.insert("schema_version", 3).unwrap().unwrap();
+        assert_eq!(current.value(), 4);
+    }
+    let vectors = TableDefinition::<&str, &[u8]>::new("vectors");
+    assert!(txn.delete_table(vectors).unwrap());
+    txn.commit().unwrap();
+}
+
+#[test]
+fn upgrade_moves_a_store_of_an_earlier_format_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store(dir.path(), true);
+    make_earlier(&path);
+    // Those that only read a store do not move it.
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(cli(&["store", "check"], &[&path]).status.code(), Some(3));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let server = Database::open(&path).unwrap();
+    let held = cli(&["store", "upgrade"], &[&path]);
+    assert_eq!(held.status.code(), Some(1));
+    let said = String::from_utf8(held.stderr).unwrap();
+    assert!(
+        said.contains("stop the server that uses it first"),
+        "{said}"
+    );
+    drop(server);
+
+    let moved = cli(&["store", "upgrade"], &[&path]);
+    assert_eq!(moved.status.code(), Some(0));
+    let said = String::from_utf8(moved.stderr).unwrap();
+    assert!(said.contains("from format 3 to 4"), "{said}");
+    assert!(!said.contains("make sure"), "{said}");
+    assert!(said.contains("had format 3 and has format 4 now"), "{said}");
+    // The row that cannot be read is still there for a repair.
+    assert_eq!(cli(&["store", "check"], &[&path]).status.code(), Some(3));
+    let after = std::fs::read(&path).unwrap();
+    let again = cli(&["store", "upgrade"], &[&path]);
+    assert_eq!(again.status.code(), Some(0));
+    let said = String::from_utf8(again.stderr).unwrap();
+    assert!(said.contains("has format 4 already"), "{said}");
+    assert_eq!(std::fs::read(&path).unwrap(), after);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let absent = cli(&["store", "upgrade"], &[&dir.path().join("absent.redb")]);
+    assert_eq!(absent.status.code(), Some(2));
+}
+
 #[test]
 fn a_store_another_process_holds_open_is_refused() {
     let temp = tempfile::tempdir().unwrap();

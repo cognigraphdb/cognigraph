@@ -37,12 +37,28 @@ pub async fn validate_store(
                 .await?
                 .is_empty()
         {
-            return Err(cognigraph_core::CogniGraphError::EnterpriseFeatureRequired(
-                "the existing store contains governed or generated records; open it with an Enterprise build".into(),
-            ));
+            return Err(needs_enterprise());
         }
     }
     Ok(())
+}
+
+/// The same for a store that is not open yet, and that is only read.
+#[cfg(not(feature = "enterprise"))]
+pub fn validate_file(path: &std::path::Path) -> cognigraph_core::Result<()> {
+    let store = cognigraph_native::repair::OfflineStore::open(path)?;
+    let names = store.collections_with_documents()?;
+    if names.iter().any(|name| enterprise_collection(name)) {
+        return Err(needs_enterprise());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn needs_enterprise() -> cognigraph_core::CogniGraphError {
+    cognigraph_core::CogniGraphError::EnterpriseFeatureRequired(
+        "the existing store contains governed or generated records; open it with an Enterprise build".into(),
+    )
 }
 
 #[cfg(not(feature = "enterprise"))]

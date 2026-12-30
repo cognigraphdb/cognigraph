@@ -186,7 +186,7 @@ collections before retrying. On Enterprise also check `cognigraph job
 queue-status`. See [Recovery](recovery.md) for staging space and request
 limits. An embedding request
 stops starting provider calls and stores nothing, because its documents are
-written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md). The offline `store check`, `store export-row` and `store remove-row` commands repair a store that holds a document row the parser cannot read; see [Recovery](recovery.md#unreadable-document-row).
+written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md). The offline `store check`, `store export-row` and `store remove-row` commands repair a store that holds a document row the parser cannot read; see [Recovery](recovery.md#unreadable-document-row). `store upgrade` moves a store of an earlier format to the current one, offline; see [Upgrading](recovery.md#upgrading-to-2190-the-store-is-rewritten).
 
 ### Positional arguments that look like options
 

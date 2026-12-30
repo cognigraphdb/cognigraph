@@ -101,8 +101,8 @@ pub(crate) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
 }
 
 /// Whether `def` reads the read marker, which an earlier version let a
-/// definition name. The marker is derived on every read and never stored,
-/// so no write or build holds an entry for it: such a definition answers no
+/// definition name. The marker is no field of the document, so no write or
+/// build holds an entry for it: such a definition answers no
 /// lookup and holds no constraint, and a filter on the marker scans.
 pub(crate) fn reads_marker(def: &IndexDef) -> bool {
     def.fields
@@ -122,11 +122,11 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
             "an index needs at least one non-empty field".into(),
         ));
     }
-    // The read marker is derived on every read and never stored, so no
-    // write can hold an entry for it: an index over it cannot be enforced.
+    // The read marker is no field of the document, so no write can hold an
+    // entry for it: an index over it cannot be enforced.
     if reads_marker(def) {
         return Err(CogniGraphError::ValidationError(format!(
-            "`{}` is derived on reads and never stored; it cannot be indexed",
+            "`{}` is a read marker and no field of a document; it cannot be indexed",
             super::vectors::MARKER
         )));
     }

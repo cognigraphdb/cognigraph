@@ -2,6 +2,7 @@
 //! collection has no type row are exported as a document collection, as
 //! `load` treats them, in name order among the typed collections.
 
+use crate::storage_rows::VectorWrite;
 use cognigraph_core::CollectionType;
 use serde_json::{Value, json};
 
@@ -27,16 +28,19 @@ fn documents_without_a_type_row_are_a_document_collection_in_name_order() {
                 collection: "a",
                 key: "k",
                 doc: &doc,
+                vector: VectorWrite::Given,
             },
             StoreOp::PutDocument {
                 collection: "b",
                 key: "k",
                 doc: &doc,
+                vector: VectorWrite::Given,
             },
             StoreOp::PutDocument {
                 collection: "d",
                 key: "k",
                 doc: &doc,
+                vector: VectorWrite::Given,
             },
         ])
         .unwrap();

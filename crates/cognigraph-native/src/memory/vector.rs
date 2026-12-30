@@ -5,13 +5,13 @@ use cognigraph_core::scoring::embedding_in_range;
 use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
-use crate::row_form::Form;
 use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
 
 use super::helpers::collection;
-use super::vector_filter::{CanPass, best_hits};
+use super::vector_filter::CanPass;
 use super::{NativeBackend, VectorMode};
 use crate::storage::StoreOp;
+use crate::storage_rows::VectorWrite;
 
 impl NativeBackend {
     /// Sidecar-mode search: mmap i8 stage-1 scan, exact re-rank from the
@@ -83,9 +83,12 @@ impl NativeBackend {
                             self.sidecar_rebuilds.fetch_add(1, AtomicOrdering::Relaxed);
                             let mut entries = Vec::new();
                             let rows = self.published_store(&state)?;
-                            rows.for_each_document(collection_name, Form::Stored, |key, doc| {
-                                if let Some((vector, model)) = searchable(&doc) {
-                                    entries.push(SidecarEntry::new(key, &vector, model));
+                            rows.for_each_with_vector(collection_name, |key, doc, vector| {
+                                let numbers = vector.as_ref().and_then(|v| v.numbers());
+                                // Out of range rows are kept in the store but
+                                // never scored.
+                                if let Some(numbers) = numbers.filter(|n| embedding_in_range(n)) {
+                                    entries.push(SidecarEntry::new(key, &numbers, model(&doc)));
                                 }
                                 Ok(())
                             })?;
@@ -134,14 +137,7 @@ impl NativeBackend {
                 self.paged_candidates(collection_name, &view, &read, can_pass, query_vector, opts)?
             }
         };
-        // The stored row holds the exact vector, and the returned document is
-        // that row without it. One that cannot be read fails the search.
-        let mut scored: Vec<(f64, Value)> = Vec::new();
-        for key in candidates {
-            let row = read.stored(collection_name, &key)?;
-            scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts)));
-        }
-        Ok(best_hits(scored, opts.limit))
+        self.best_of_candidates(collection_name, &read, candidates, query_vector, opts)
     }
 
     /// Number of full sidecar file (re)builds — diagnostics; incremental
@@ -167,13 +163,24 @@ impl NativeBackend {
             let Some(sidecar) = sidecars.get(op.collection()) else {
                 continue;
             };
-            let (key, row) = match op {
-                StoreOp::PutDocument { key, doc, .. } => (*key, searchable(doc)),
-                StoreOp::DeleteDocument { key, .. } => (*key, None),
+            let (key, applied) = match op {
+                StoreOp::PutDocument {
+                    key,
+                    doc,
+                    vector: VectorWrite::Kept,
+                    ..
+                } => (*key, sidecar.keep_row(key, model(doc))),
+                StoreOp::PutDocument { key, doc, .. } => {
+                    let vector = searchable(doc);
+                    (
+                        *key,
+                        sidecar.apply_delta(key, vector.as_deref(), model(doc)),
+                    )
+                }
+                StoreOp::DeleteDocument { key, .. } => (*key, sidecar.apply_delta(key, None, None)),
                 _ => continue,
             };
-            let (vector, model) = row.unzip();
-            if let Err(e) = sidecar.apply_delta(key, vector.as_deref(), model.flatten()) {
+            if let Err(e) = applied {
                 tracing::warn!(error = %e, collection = op.collection(), key, "sidecar delta rejected");
                 failed.insert(op.collection());
             }
@@ -190,8 +197,13 @@ impl NativeBackend {
     }
 }
 
-/// A row's searchable embedding and model name, if it has one in range.
-fn searchable(doc: &Value) -> Option<(Vec<f64>, Option<&str>)> {
+/// The name of the model that made the vector of `doc`.
+fn model(doc: &Value) -> Option<&str> {
+    doc.get("model_name")?.as_str()
+}
+
+/// The embedding of a whole document, if it has one in range.
+fn searchable(doc: &Value) -> Option<Vec<f64>> {
     let vector: Vec<f64> = doc
         .get("embedding")?
         .as_array()?
@@ -199,7 +211,7 @@ fn searchable(doc: &Value) -> Option<(Vec<f64>, Option<&str>)> {
         .map(Value::as_f64)
         .collect::<Option<_>>()?;
     // Out of range rows are kept in the store but never scored.
-    embedding_in_range(&vector).then(|| (vector, doc.get("model_name").and_then(Value::as_str)))
+    embedding_in_range(&vector).then_some(vector)
 }
 
 // The query checks are shared with the CGQL reference engine, so both refuse

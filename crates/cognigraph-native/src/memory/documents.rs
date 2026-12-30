@@ -7,14 +7,15 @@ use std::ops::Bound;
 use tracing::debug;
 
 use crate::storage::StoreOp;
+use crate::storage_rows::VectorWrite;
 
 use cognigraph_core::{PredicateSet, project_fields};
 
+use super::draft::Draft;
 use super::helpers::{
-    check_collection_type, check_shape, collection, collection_mut, document_key, merge_json,
-    stamp_document,
+    check_collection_type, check_shape, collection, collection_mut, document_key, stamp_document,
 };
-use super::{NativeBackend, VectorMode, indexes, vectors};
+use super::{NativeBackend, indexes};
 
 impl NativeBackend {
     pub(super) fn create_document_impl(&self, collection: &str, doc: Value) -> Result<DocumentId> {
@@ -58,6 +59,7 @@ impl NativeBackend {
                     collection,
                     key: &key,
                     doc: &doc,
+                    vector: VectorWrite::Given,
                 },
             ];
             ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
@@ -99,6 +101,7 @@ impl NativeBackend {
                 collection,
                 key: &key,
                 doc: &doc,
+                vector: VectorWrite::Given,
             },
         ];
         ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
@@ -153,26 +156,20 @@ impl NativeBackend {
             if !keys.contains(key) {
                 return Err(not_found());
             }
-            let mut updated = self
-                .require_store()?
-                .get_document_raw(collection_name, key)?
+            let current = self
+                .draft_of(&state, collection_name, key)?
                 .ok_or_else(not_found)?;
-            let removed = indexes::entries_of(&state, collection_name, &updated);
+            let removed = indexes::entries_of(&state, collection_name, &current.doc);
             check_patch(&update)?;
-            merge_json(&mut updated, update);
-            let updated = stamp_document(collection_name, key, updated);
-            check_shape(collection_type_of(&state, collection_name), &updated)?;
-            let added =
-                indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
-            let mut ops = vec![StoreOp::PutDocument {
-                collection: collection_name,
-                key,
-                doc: &updated,
-            }];
+            let updated = current.merged(update).stamped(collection_name, key);
+            check_shape(collection_type_of(&state, collection_name), &updated.doc)?;
+            let shadow = Default::default();
+            let added = indexes::check(&state, &shadow, collection_name, key, &updated.doc)?;
+            let mut ops = vec![updated.put(collection_name, key)];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
             self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.without_vector(updated.clone());
+            let stored = updated.into_read();
             self.cache_put(collection_name, key, &stored);
             self.triples_invalidate(collection_name);
             drop(state);
@@ -186,37 +183,21 @@ impl NativeBackend {
         if !collection.contains_key(key) {
             return Err(not_found());
         }
-        // Merge against the whole stored document, so a partial update
-        // cannot drop the vector the resident tree leaves out.
-        let mut updated = if self.vector_mode == VectorMode::Sidecar {
-            self.store
-                .as_ref()
-                .ok_or_else(|| {
-                    CogniGraphError::BackendError("sidecar mode requires storage".into())
-                })?
-                .get_document_raw(collection_name, key)?
-                .ok_or_else(not_found)?
-        } else {
-            state
-                .whole_document(collection_name, key)
-                .ok_or_else(not_found)?
-        };
-        let removed = indexes::entries_of(&state, collection_name, &updated);
+        let current = self
+            .draft_of(&state, collection_name, key)?
+            .ok_or_else(not_found)?;
+        let removed = indexes::entries_of(&state, collection_name, &current.doc);
         check_patch(&update)?;
-        merge_json(&mut updated, update);
-        let updated = stamp_document(collection_name, key, updated);
-        check_shape(collection_type_of(&state, collection_name), &updated)?;
-        let added = indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
-        let mut ops = vec![StoreOp::PutDocument {
-            collection: collection_name,
-            key,
-            doc: &updated,
-        }];
+        let updated = current.merged(update).stamped(collection_name, key);
+        check_shape(collection_type_of(&state, collection_name), &updated.doc)?;
+        let shadow = Default::default();
+        let added = indexes::check(&state, &shadow, collection_name, key, &updated.doc)?;
+        let mut ops = vec![updated.put(collection_name, key)];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
         let stored = state
-            .put_resident(collection_name, key, updated, self.keeps_vectors())
+            .put_draft(collection_name, key, updated, self.keeps_vectors())
             .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
@@ -241,25 +222,20 @@ impl NativeBackend {
                     key: key.to_string(),
                 });
             }
-            let previous = self.stored_document(&state, collection_name, key)?;
+            let previous = self.draft_of(&state, collection_name, key)?;
             let removed = previous
                 .as_ref()
-                .map(|old| indexes::entries_of(&state, collection_name, old))
+                .map(|old| indexes::entries_of(&state, collection_name, &old.doc))
                 .unwrap_or_default();
-            let mut doc = doc;
-            vectors::keep_read_vector(&mut doc, previous.as_ref());
             check_shape(collection_type_of(&state, collection_name), &doc)?;
-            let doc = stamp_document(collection_name, key, doc);
-            let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
-            let mut ops = vec![StoreOp::PutDocument {
-                collection: collection_name,
-                key,
-                doc: &doc,
-            }];
+            let draft = Draft::over(previous.as_ref(), doc).stamped(collection_name, key);
+            let shadow = Default::default();
+            let added = indexes::check(&state, &shadow, collection_name, key, &draft.doc)?;
+            let mut ops = vec![draft.put(collection_name, key)];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
             self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.without_vector(doc);
+            let stored = draft.into_read();
             self.cache_put(collection_name, key, &stored);
             self.triples_invalidate(collection_name);
             drop(state);
@@ -277,26 +253,21 @@ impl NativeBackend {
                 key: key.to_string(),
             });
         }
-        let previous = self.stored_document(&state, collection_name, key)?;
+        let previous = self.draft_of(&state, collection_name, key)?;
         let removed = previous
             .as_ref()
-            .map(|old| indexes::entries_of(&state, collection_name, old))
+            .map(|old| indexes::entries_of(&state, collection_name, &old.doc))
             .unwrap_or_default();
-        let mut doc = doc;
-        vectors::keep_read_vector(&mut doc, previous.as_ref());
         check_shape(collection_type_of(&state, collection_name), &doc)?;
-        let doc = stamp_document(collection_name, key, doc);
-        let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
-        let mut ops = vec![StoreOp::PutDocument {
-            collection: collection_name,
-            key,
-            doc: &doc,
-        }];
+        let draft = Draft::over(previous.as_ref(), doc).stamped(collection_name, key);
+        let shadow = Default::default();
+        let added = indexes::check(&state, &shadow, collection_name, key, &draft.doc)?;
+        let mut ops = vec![draft.put(collection_name, key)];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
         let stored = state
-            .put_resident(collection_name, key, doc, self.keeps_vectors())
+            .put_draft(collection_name, key, draft, self.keeps_vectors())
             .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
@@ -311,10 +282,9 @@ impl NativeBackend {
             if !keys.contains(key) {
                 return Ok(false);
             }
-            let previous = self.stored_document(&state, collection_name, key)?;
+            let previous = self.draft_of(&state, collection_name, key)?;
             let removed = previous
-                .as_ref()
-                .map(|old| indexes::entries_of(&state, collection_name, old))
+                .map(|old| indexes::entries_of(&state, collection_name, &old.doc))
                 .unwrap_or_default();
             let mut ops = vec![StoreOp::DeleteDocument {
                 collection: collection_name,
@@ -340,10 +310,9 @@ impl NativeBackend {
         if !collection.contains_key(key) {
             return Ok(false);
         }
-        let previous = self.stored_document(&state, collection_name, key)?;
+        let previous = self.draft_of(&state, collection_name, key)?;
         let freed = previous
-            .as_ref()
-            .map(|old| indexes::entries_of(&state, collection_name, old))
+            .map(|old| indexes::entries_of(&state, collection_name, &old.doc))
             .unwrap_or_default();
         let mut ops = vec![StoreOp::DeleteDocument {
             collection: collection_name,

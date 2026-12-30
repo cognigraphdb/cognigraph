@@ -1057,6 +1057,15 @@ pub fn safe_tenant_file(tenant: &str) -> Result<String> {
     Ok(format!("{tenant}.redb"))
 }
 
+/// The store of the accounts and the tenants, beside those of the tenants.
+pub const CONTROL_STORE: &str = "_control.redb";
+
+/// Whether a file of the data directory is a store that a server opens there.
+pub fn is_store_file(name: &str) -> bool {
+    let tenant = name.strip_suffix(".redb").unwrap_or_default();
+    name == CONTROL_STORE || safe_tenant_file(tenant).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

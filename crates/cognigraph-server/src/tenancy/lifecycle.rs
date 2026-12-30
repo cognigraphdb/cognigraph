@@ -38,7 +38,8 @@ impl TenantRegistry {
 
     /// The tenant's live entries in the data directory: text-index
     /// directories and their unfinished copies, vector sidecars and
-    /// unfinished vector builds in name order, then `{tenant}.redb` last. Quarantined entries never match
+    /// unfinished vector builds, and what a stopped move to a new format left,
+    /// in name order, then `{tenant}.redb` last. Quarantined entries never match
     /// (tenant names cannot contain `.`). Empty without a data directory.
     pub fn live_store_files(&self, tenant: &str) -> Result<Vec<String>> {
         let database = safe_tenant_file(tenant)?;
@@ -60,7 +61,8 @@ impl TenantRegistry {
                 && (name.ends_with(".vectors")
                     || name.ends_with(".vectors.tmp")
                     || name.ends_with(".tantivy")
-                    || name.ends_with(".tantivy.tmp"))
+                    || name.ends_with(".tantivy.tmp")
+                    || name.ends_with(".redb.upgrade"))
             {
                 files.push(name);
             }
@@ -180,6 +182,9 @@ pub(crate) fn check_store_files(
             return Err(CogniGraphError::ValidationError(format!(
                 "adopt_existing_store is set, but COGNIGRAPH_DATA_DIR holds no `{database}` for tenant `{name}`"
             )));
+        }
+        if let Some(dir) = registry.and_then(|registry| registry.data_dir.as_ref()) {
+            crate::upgrading::refuse_earlier(&dir.join(&database))?;
         }
         return Ok(());
     }

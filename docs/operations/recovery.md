@@ -118,7 +118,11 @@ directories (saved copies of the text indexes, for warm starts) and unfinished
 example `cognigraph.redb.3f…a9.vectors`. They are safe to exclude from backups
 and safe to delete; they regenerate on demand (first query pays the rebuild).
 A clean shutdown waits for text index copies still being saved; a `.tantivy.tmp`
-left by a crash is removed when the store next opens.
+left by a crash is removed when the store next opens. A file
+`<database file>.upgrade` is what a stopped
+[move to a new format](#upgrading-to-2190-the-store-is-rewritten) left. It is no
+backup: it is removed when the store is next opened, and with no server running it can be
+deleted.
 
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust
@@ -131,6 +135,63 @@ and never replaces or deletes a file: a present blob that does not match its
 digest stops the restore with nothing changed. The restore receipt lists the
 added and the already present blobs separately. See
 [artifact custody](governance/artifact-custody.md#m24-artifact-custody-and-verified-restoration).
+
+## Upgrading to 2.19.0: the store is rewritten
+
+Version 2.19.0 stores vectors apart from their documents. It moves an existing
+store to this format the first time it opens it, by copying it into a new file
+beside it, `<database file>.upgrade`, that then takes the place of the old one.
+
+Before the upgrade:
+
+1. **Make a backup,** either kind from above. Versions before 2.19.0 refuse the
+   new format, and the old file is not kept, so a backup is the only way back.
+2. **Check the free space** and the permission to write beside the store: a store
+   that is mounted as a single file cannot be replaced. In the new format each
+   number of a vector takes eight bytes, however it is written. Vectors as most models
+   give them make the new file about half as large as the old one. Whole numbers and
+   numbers with few digits take more than their text did, so with such vectors the
+   new file can be several times as large.
+3. **Plan for the time.** Every document is read and written once. The
+   server logs its progress every ten seconds.
+
+If the move stops for any reason, the store is as it was: the earlier version
+still opens it, and the next start of 2.19.0 begins again. Without enough space the server
+says so and does not start.
+
+**What the server answers meanwhile.** `GET /health` answers 200 with
+`"status": "upgrading"`, and everything else, `/health/database` among it,
+answers 503. A platform that watches `/health`, as the Helm chart does, lets the
+server finish. One that waits for `/health/database` for a limited time
+may stop it before the end. Docker shows the container as unhealthy until the
+move is done, and restarts it for that only under Swarm. In these cases move the
+store before the upgrade, with the server stopped:
+
+```sh
+cognigraph store upgrade ./data.redb
+```
+
+It exits with 0 once the store has the current format, also if it had it
+already, and with 1 if the store could not be moved; the message says whether it is as
+it was. It says so too if the new file could not have the owner or the group of the
+old one, which only the administrator can give to a file of someone else. The command moves stores of
+either edition. A Community server does not move a store that only an Enterprise server can
+open.
+
+A field `_vector` that a version before 2.9.1 stored in a document of its own is
+gone after the move. Since then no read has shown it, as the name belongs to the
+[marker of a vector](../reference/http-api.md), but an export of an earlier version still has it.
+
+**With several tenants** the server moves all their stores before it takes
+requests, so that no tenant waits for the store of another. It notes
+this in the file `_store_format` in `COGNIGRAPH_DATA_DIR` and does not look at every store on
+later starts. A store that cannot be opened is named in the log and left as it is; one that
+can be opened but not moved stops the start.
+
+If the file of one tenant is put back later from a backup in the old format, its
+requests are answered with 503 and all other tenants go on: no request waits for a
+move. The next start moves the store, or `cognigraph store upgrade` does with the server
+running. If the whole directory is put back, the next start moves everything in it.
 
 ## Exact authenticated restore
 
@@ -193,14 +254,15 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
   [escaped](#names-in-store-check-output). It exits 3 when any row cannot be
   read (whether or not others share a value), 4 when every row can be read
   but some share a value, and 0 when it finds neither.
-- `store export-row` writes the row's stored text, as it is, to a new
-  owner-only file, so it can be kept or rewritten by hand.
+- `store export-row` writes the document, with its vector, to a new
+  owner-only file, so it can be kept or rewritten by hand. Of a row that cannot be
+  read it writes the stored text as it is.
 - `store remove-row` writes a new store without that row and without the
   unique-index entries that name it. Every other row, index and collection is
   copied unchanged. It refuses a row that can be read (remove that one through
   the API) and a row that does not exist. The new store gets the source
   store's file mode; its text indexes and vector sidecars rebuild when the
-  server first opens it.
+  server first opens it. It has the current format, whatever format the source has.
 
 If `store remove-row` exits 6, the repaired copy was published but syncing
 its parent directory failed. Its name might not survive a crash. Keep the

@@ -132,7 +132,7 @@ fn write_raw(path: &Path, documents: &[(&str, Value)], indexes: &[(&str, IndexDe
 
 /// The upgrade case: `b` shares `a`'s embedding, `d` shares `a`'s email, `e`
 /// shares both with `a` and `b`, `f` shares `c`'s email (and `other/x` holds
-/// `a`'s email in a collection of its own); an index over `_vector` (never stored) is
+/// `a`'s email in a collection of its own); an index over `_vector` (which has no entries) is
 /// declared non-sparse, as an earlier version accepted.
 async fn store_with_shared_values(dir: &Path, mode: &str) -> PathBuf {
     let path = clean_store(dir, mode).await;

@@ -3830,7 +3830,7 @@ paths:
       summary: Liveness including build edition (community or enterprise) and package version
       security: []
       responses:
-        '200': { description: OK }
+        '200': { description: 'OK. The status is `ok`, or `upgrading` while a new version moves its stores to a new format; every other path answers 503 then' }
   /health/database:
     get:
       summary: Backend readiness status via ping; in multi-tenant mode the control store (or, without authentication, the data directory), never a tenant store
@@ -4563,6 +4563,7 @@ paths:
         '400': { description: 'The name breaks the rule, or adopt_existing_store is set but there is no database file to adopt' }
         '403': { description: Tenant management requires authentication to be enabled }
         '409': { description: 'Tenant exists, is being deleted, or has store files and adopt_existing_store is not set' }
+        '503': { description: 'The database to adopt has an earlier format; the next start moves it, and so does cognigraph store upgrade' }
   /api/tenants/{name}:
     post:
       summary: Update tenant status (active|suspended) — a suspended tenant's users are refused at the middleware

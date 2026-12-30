@@ -8,7 +8,8 @@
 //! row. No row of the source store is written. A clean store
 //! is opened read-only and its file is not written at all; a store a killed
 //! server left open is first recovered in place, as the server's own next
-//! open would recover it.
+//! open would recover it. A store of an earlier format is read as it is; only
+//! the copy is of the current one.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
@@ -28,13 +29,15 @@ use crate::memory::{reads_marker, value_key};
 use crate::storage::{
     DOCUMENTS, INDEXES, RedbStore, SEP, StoreOp, composite_key, parse_stored, store_err,
 };
+use crate::storage_rows::{VECTORS, Vectors, find_vector, with_vector, write_whole};
 
-/// A stored row that cannot be parsed, and why.
+/// A stored document that cannot be read, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableRow {
     pub collection: String,
     pub key: String,
-    /// Length of the stored text, in bytes.
+    /// Length of its stored text, in bytes, without a vector that is stored
+    /// apart.
     pub bytes: usize,
     pub error: String,
 }
@@ -90,12 +93,36 @@ impl OfflineStore {
         Ok(Self { db })
     }
 
+    pub(crate) fn begin_read(&self) -> Result<ReadTransaction> {
+        self.db.begin_read()
+    }
+
     /// Whether opening recovered the store in place.
     pub fn recovered(&self) -> bool {
         matches!(self.db, Handle::Recovered(_))
     }
 
-    /// Every document row that cannot be parsed, in key order.
+    /// The collections that have a document, in the order of their names.
+    pub fn collections_with_documents(&self) -> Result<Vec<String>> {
+        let txn = self.db.begin_read()?;
+        let documents = match txn.open_table(DOCUMENTS) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(store_err(error)),
+        };
+        let mut names = Vec::new();
+        let mut from = String::new();
+        // From the first document of each collection to that of the next.
+        while let Some(entry) = documents.range(from.as_str()..).map_err(store_err)?.next() {
+            let (name, _) = split(entry.map_err(store_err)?.0.value());
+            from = format!("{name}\u{1}");
+            names.push(name);
+        }
+        Ok(names)
+    }
+
+    /// Every document whose row cannot be parsed or whose vector cannot be
+    /// read, in key order.
     pub fn unreadable_rows(&self) -> Result<Vec<UnreadableRow>> {
         let txn = self.db.begin_read()?;
         let documents = match txn.open_table(DOCUMENTS) {
@@ -103,16 +130,17 @@ impl OfflineStore {
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
             Err(error) => return Err(store_err(error)),
         };
+        let mut vectors = Vectors::open_if_apart(&txn, None)?;
         let mut rows = Vec::new();
         for entry in documents.iter().map_err(store_err)? {
             let (composite, json) = entry.map_err(store_err)?;
-            if let Err(error) = serde_json::from_str::<serde_json::Value>(json.value()) {
+            if let Err(error) = whole(composite.value(), json.value(), &mut vectors)? {
                 let (collection, key) = split(composite.value());
                 rows.push(UnreadableRow {
                     collection,
                     key,
                     bytes: json.value().len(),
-                    error: error.to_string(),
+                    error,
                 });
             }
         }
@@ -127,7 +155,7 @@ impl OfflineStore {
     /// the value. Every unique index is read, from the stored rows: a row
     /// the parser cannot read is left to [`Self::unreadable_rows`], a sparse
     /// index leaves out the rows it exempts, and an index over the `_vector`
-    /// read marker, which no stored row holds, is skipped.
+    /// read marker, which holds nothing, is skipped.
     pub fn shared_unique_values(&self) -> Result<Vec<UniqueConflict>> {
         let txn = self.db.begin_read()?;
         let indexes = match txn.open_table(INDEXES) {
@@ -159,6 +187,7 @@ impl OfflineStore {
             // Per index: digest of the value -> keys holding it. A digest
             // keeps a long value (a whole embedding) out of memory.
             let mut holders: Vec<HashMap<[u8; 32], Vec<String>>> = vec![HashMap::new(); defs.len()];
+            let mut vectors = Vectors::open_if_apart(&txn, Some(&collection))?;
             let prefix = format!("{collection}{SEP}");
             let end = format!("{collection}\u{1}");
             for entry in documents
@@ -166,7 +195,7 @@ impl OfflineStore {
                 .map_err(store_err)?
             {
                 let (composite, json) = entry.map_err(store_err)?;
-                let Ok(doc) = serde_json::from_str::<Value>(json.value()) else {
+                let Ok(doc) = whole(composite.value(), json.value(), &mut vectors)? else {
                     continue;
                 };
                 let (_, key) = split(composite.value());
@@ -196,18 +225,44 @@ impl OfflineStore {
         Ok(shared)
     }
 
-    /// The stored text of one row, readable or not; `None` when absent.
+    /// The text of one stored document, readable or not; `None` when absent.
+    /// It has the vector in it, unless that or the rest cannot be read: then
+    /// it is the text of the document's row.
     pub fn raw_row(&self, collection: &str, key: &str) -> Result<Option<String>> {
+        Ok(self.row(collection, key)?.map(|(text, _)| text))
+    }
+
+    /// The text of one document, and whether it can be read.
+    fn row(&self, collection: &str, key: &str) -> Result<Option<(String, bool)>> {
         let txn = self.db.begin_read()?;
         let documents = match txn.open_table(DOCUMENTS) {
             Ok(table) => table,
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
             Err(error) => return Err(store_err(error)),
         };
-        Ok(documents
-            .get(composite_key(collection, key).as_str())
-            .map_err(store_err)?
-            .map(|json| json.value().to_string()))
+        let composite = composite_key(collection, key);
+        let Some(json) = documents.get(composite.as_str()).map_err(store_err)? else {
+            return Ok(None);
+        };
+        let stored = || json.value().to_string();
+        let vectors = match txn.open_table(VECTORS) {
+            Ok(table) => table,
+            // An earlier format, which has the vector in the text.
+            Err(redb::TableError::TableDoesNotExist(_)) => {
+                let readable = parse_stored(&composite, json.value()).is_ok();
+                return Ok(Some((stored(), readable)));
+            }
+            Err(error) => return Err(store_err(error)),
+        };
+        let vector = vectors.get(composite.as_str()).map_err(store_err)?;
+        let vector = vector.as_ref().map(|bytes| bytes.value());
+        let mut text = Vec::new();
+        let written = parse_stored(&composite, json.value())
+            .and_then(|_| write_whole(&mut text, &composite, json.value(), vector));
+        Ok(Some(match written {
+            Ok(()) => (String::from_utf8(text).map_err(store_err)?, true),
+            Err(_) => (stored(), false),
+        }))
     }
 
     /// Write into `target` — an existing, empty file the caller created — a
@@ -223,13 +278,13 @@ impl OfflineStore {
         collection: &str,
         key: &str,
     ) -> Result<()> {
-        let Some(json) = self.raw_row(collection, key)? else {
+        let Some((_, readable)) = self.row(collection, key)? else {
             return Err(CogniGraphError::DocumentNotFound {
                 collection: collection.to_string(),
                 key: key.to_string(),
             });
         };
-        if parse_stored(&composite_key(collection, key), &json).is_ok() {
+        if readable {
             return Err(CogniGraphError::ValidationError(format!(
                 "stored document `{collection}/{key}` can be read; remove it through the API instead"
             )));
@@ -249,6 +304,29 @@ impl OfflineStore {
         copy.apply(&ops)?;
         Ok(())
     }
+}
+
+/// The whole document of a row, or what keeps it from being read. `vectors` are
+/// those of the store, when its format keeps them apart; the rows are asked
+/// for in the order of their keys.
+fn whole(
+    composite: &str,
+    text: &str,
+    vectors: &mut Option<Vectors>,
+) -> Result<std::result::Result<Value, String>> {
+    let doc = match serde_json::from_str(text) {
+        Ok(doc) => doc,
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let Some(vectors) = vectors else {
+        return Ok(Ok(doc));
+    };
+    let bytes = vectors.of(composite)?;
+    let vector = find_vector(&doc, bytes.as_ref().map(|bytes| bytes.value()));
+    Ok(match vector {
+        Ok(vector) => Ok(with_vector(doc, vector.as_ref())),
+        Err(problem) => Err(format!("its vector cannot be read: {problem}")),
+    })
 }
 
 fn split(composite: &str) -> (String, String) {

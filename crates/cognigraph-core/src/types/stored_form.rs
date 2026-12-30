@@ -16,8 +16,8 @@ pub fn split_vector(mut doc: Value) -> (Value, Option<Value>) {
         Value::Object(object) => {
             object.remove(VECTOR_MARKER);
             let vector = object.remove(EMBEDDING);
-            if let Some(marker) = vector.as_ref().and_then(marker) {
-                object.insert(VECTOR_MARKER.to_string(), marker);
+            if let Some(dimension) = vector.as_ref().and_then(vector_dimension) {
+                object.insert(VECTOR_MARKER.to_string(), vector_marker(dimension));
             }
             vector
         }
@@ -26,12 +26,11 @@ pub fn split_vector(mut doc: Value) -> (Value, Option<Value>) {
     (doc, vector)
 }
 
-/// The marker for an `embedding`: its dimension, when it is a non-empty
-/// array of numbers.
-fn marker(vector: &Value) -> Option<Value> {
+/// The dimension that the marker of an `embedding` gives: how many numbers it
+/// has, when it is a non-empty array of numbers.
+pub fn vector_dimension(vector: &Value) -> Option<usize> {
     let components = vector.as_array()?;
-    (!components.is_empty() && components.iter().all(Value::is_number))
-        .then(|| vector_marker(components.len()))
+    (!components.is_empty() && components.iter().all(Value::is_number)).then_some(components.len())
 }
 
 /// The marker for a vector of `dimension` numbers.

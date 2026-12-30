@@ -41,7 +41,7 @@ pub enum Command {
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
     ImportArangodump(crate::arangodump::Options),
-    /// Offline `store check|export-row|remove-row`; see store_repair.
+    /// Offline `store check|export-row|remove-row|upgrade`; see store_repair.
     Store(StoreCommand),
     Query {
         query: String,
@@ -435,6 +435,7 @@ COMMANDS
                                   offline: write one row's stored text to a NEW file
   store remove-row STORE COLLECTION KEY --output STORE
                                   offline: a NEW store without one unreadable row
+  store upgrade STORE             offline: move a store of an earlier format to the current one
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
   lua [--param k=JSON]... [--params JSON|@FILE] FILE|-
@@ -780,6 +781,9 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             out: out.to_string(),
         }),
         ["store", "check", store] => Ok(Command::Store(StoreCommand::Check {
+            store: store.to_string(),
+        })),
+        ["store", "upgrade", store] => Ok(Command::Store(StoreCommand::Upgrade {
             store: store.to_string(),
         })),
         ["store", "export-row", store, collection, key, "--out", out] => {
